@@ -36,7 +36,7 @@ defmodule AppupCatalogDependabot.MixProject do
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
       {:phoenix, "== 1.8.14"},
       {:ecto, "== 3.14.1"},
-      {:oban, "== 2.23.0"},
+      {:oban, "== 2.24.2"},
       {:broadway, "== 1.2.0"},
       # Pinned at latest, not a few behind like the others: ecto >= 3.14 requires
       # decimal ~> 3.0, which only jason >= 1.4.5 is compatible with.
