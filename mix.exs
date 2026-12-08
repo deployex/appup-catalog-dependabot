@@ -37,7 +37,7 @@ defmodule AppupCatalogDependabot.MixProject do
       {:phoenix, "== 1.8.14"},
       {:ecto, "== 3.14.1"},
       {:oban, "== 2.23.0"},
-      {:broadway, "== 1.2.0"},
+      {:broadway, "== 1.3.1"},
       # Pinned at latest, not a few behind like the others: ecto >= 3.14 requires
       # decimal ~> 3.0, which only jason >= 1.4.5 is compatible with.
       {:jason, "== 1.4.5"},
