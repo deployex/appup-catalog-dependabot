@@ -34,7 +34,7 @@ defmodule AppupCatalogDependabot.MixProject do
       # Pinned to the branch that adds Jellyfish.Releases.RecipeProvider, not yet
       # merged. Switch to a Hex version requirement once that ships a release.
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:phoenix, "== 1.8.14"},
+      {:phoenix, "== 1.8.17"},
       {:ecto, "== 3.14.1"},
       {:oban, "== 2.23.0"},
       {:broadway, "== 1.2.0"},
