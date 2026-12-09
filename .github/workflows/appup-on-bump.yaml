@@ -17,6 +17,10 @@ permissions:
 env:
   MIX_ENV: prod
 
+concurrency:
+  group: appup-on-bump-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   generate-appup:
     if: github.actor == 'dependabot[bot]'
@@ -26,6 +30,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
@@ -41,6 +46,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           clean: false
+          persist-credentials: false
 
       - name: Build and release the new version - Jellyfish diffs against the seed
         run: mix do deps.get + release --overwrite
