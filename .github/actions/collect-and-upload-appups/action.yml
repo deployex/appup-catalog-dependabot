@@ -1,0 +1,41 @@
+name: Collect and upload generated appups
+description: >-
+  Checks whether any .appup files exist under a package's rel/appups, and
+  uploads them as a named build artifact if so. Shared by every workflow
+  that generates appups mechanically (appup-on-bump.yaml, manual-appup.yaml)
+  so the same check and upload logic exists in exactly one place.
+
+inputs:
+  dir:
+    description: The package directory (e.g. packages/decimal) whose rel/appups to collect.
+    required: true
+  artifact-name:
+    description: Name for the uploaded build artifact. Must be unique within the run (e.g. include version info when called from a matrix).
+    required: true
+
+outputs:
+  found:
+    description: "'true' if at least one .appup was generated, 'false' otherwise."
+    value: ${{ steps.collect.outputs.found }}
+
+runs:
+  using: composite
+  steps:
+    - name: Collect whatever appups were generated
+      id: collect
+      shell: bash
+      working-directory: ${{ inputs.dir }}
+      run: |
+        if [ -z "$(find rel/appups -name '*.appup' 2>/dev/null)" ]; then
+          echo "found=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload generated appups as a build artifact
+      if: steps.collect.outputs.found == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.dir }}/rel/appups/
+        retention-days: 14
