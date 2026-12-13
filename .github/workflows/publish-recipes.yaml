@@ -214,109 +214,26 @@ jobs:
           release-name: appup_catalog_dependabot
           working-directory: packages/${{ matrix.package }}
 
-      - name: Re-diff this package's mix.lock to know which appups are real forward bumps
-        shell: bash
-        env:
-          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
-          PKG: ${{ matrix.package }}
-        run: |
-          git show "$BASE_SHA:packages/$PKG/mix.lock" > /tmp/old_mix.lock
-          git show "HEAD:packages/$PKG/mix.lock" > /tmp/new_mix.lock
-          elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null > /tmp/lock_diff.txt
-
-      - name: Collect only the appups for actual forward bumps
+      - name: Collect and tag real forward bumps
         id: collect
-        env:
-          PKG: ${{ matrix.package }}
-        run: |
-          mkdir -p /tmp/to-publish
-          found=false
-          while read -r kind name rest; do
-            [ "$kind" = "BUMP" ] || continue
-            if [ -d "packages/$PKG/rel/appups/$name" ]; then
-              mkdir -p "/tmp/to-publish/$PKG/$name"
-              cp -r "packages/$PKG/rel/appups/$name"/. "/tmp/to-publish/$PKG/$name/"
-              found=true
-            fi
-          done < /tmp/lock_diff.txt
-          echo "found=$found" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/collect-and-tag-bumps
+        with:
+          dir: packages/${{ matrix.package }}
+          pkg: ${{ matrix.package }}
+          base-sha: ${{ needs.detect.outputs.base_sha }}
+          gh-token: ${{ github.token }}
 
-      # One tag per published bump, <app>-<from>-<to> (e.g. decimal-3.2.0-3.2.1),
-      # separate from last-published - a durable, human-browsable marker of
-      # exactly which version transition this ref points at, independent of
-      # the high-water-mark mechanism. Unlike last-published, each of these is
-      # a brand-new tag name almost every time (the same app/from/to triple
-      # essentially never recurs), so a plain push is enough - no force, no
-      # compare-and-swap needed. The one real exception is a re-run after a
-      # prior partial failure republishing the same bump: checking existence
-      # first makes that idempotent instead of a confusing push error, and
-      # accumulating many of these tags over time is expected, not a problem
-      # to prune.
-      - name: Tag each published bump
+      - name: Sign and upload to S3
         if: steps.collect.outputs.found == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          while read -r kind name old_version new_version; do
-            [ "$kind" = "BUMP" ] || continue
-            [ -d "/tmp/to-publish/${{ matrix.package }}/$name" ] || continue
-            tag="${name}-${old_version}-${new_version}"
-            # Both this existence check and the push below need the same
-            # auth header - actions/checkout ran with persist-credentials:
-            # false, so there is no ambient credential for an unauthenticated
-            # git command to fall back to against this private repo. Without
-            # it, ls-remote fails outright (not "tag not found", a genuine
-            # auth error), the check silently treats that as "doesn't exist",
-            # and the push below is left to report the real "already exists"
-            # - confirmed the hard way on this exact tag.
-            auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-            if git -c http.extraheader="$auth_header" ls-remote --exit-code --tags "https://github.com/${{ github.repository }}" "refs/tags/$tag" >/dev/null 2>&1; then
-              echo "Tag $tag already exists - this exact bump was published before, nothing new to record."
-              continue
-            fi
-            git -c http.extraheader="$auth_header" \
-              push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/$tag"
-          done < /tmp/lock_diff.txt
-
-      - name: Check whether signing and upload secrets are configured
-        if: steps.collect.outputs.found == 'true'
-        id: creds
-        env:
-          APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
-          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
-        run: |
-          if [ -n "$APPUP_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ] && \
-             [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_DEFAULT_REGION" ] && \
-             [ -n "$AWS_S3_BUCKET" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # The private key only ever exists as a file for the few seconds this
-      # step runs, in the runner's own temp directory, never logged, and
-      # removed (via trap, so it is cleaned up even if signing fails
-      # partway through) before the step ends.
-      # mix jellyfish.sign needs to run from a real Mix project that actually
-      # has jellyfish built - packages/<package>, not the repo root, which
-      # has had no mix.exs of its own since the per-package restructure
-      # (#23). The appup paths themselves stay absolute (/tmp/to-publish/...)
-      # so the glob below is unaffected by which directory this runs from.
-      - name: Sign the collected appups
-        if: steps.creds.outputs.configured == 'true'
-        working-directory: packages/${{ matrix.package }}
-        env:
-          APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
-        run: |
-          key_file=$(mktemp)
-          trap 'rm -f "$key_file"' EXIT
-          printf '%s' "$APPUP_SIGNING_KEY" > "$key_file"
-          for appup in /tmp/to-publish/*/*/*.appup; do
-            mix jellyfish.sign "$appup" --key "$key_file"
-          done
+        id: publish
+        uses: ./.github/actions/sign-and-upload-to-s3
+        with:
+          dir: packages/${{ matrix.package }}
+          appup-signing-key: ${{ secrets.APPUP_SIGNING_KEY }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-default-region: ${{ vars.AWS_DEFAULT_REGION }}
+          aws-s3-bucket: ${{ vars.AWS_S3_BUCKET }}
 
       - name: Upload the signed appups as a build artifact too
         if: steps.collect.outputs.found == 'true'
@@ -326,30 +243,8 @@ jobs:
           path: /tmp/to-publish/
           retention-days: 90
 
-      - name: Upload signed appups to S3
-        if: steps.creds.outputs.configured == 'true'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
-          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
-        run: |
-          for file in /tmp/to-publish/*/*/*.appup /tmp/to-publish/*/*/*.appup.sig; do
-            [ -f "$file" ] || continue
-            app=$(basename "$(dirname "$file")")
-            pkg=$(basename "$(dirname "$(dirname "$file")")")
-            name=$(basename "$file")
-            aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$pkg/$app/$name"
-          done
-          {
-            echo "### Published to S3"
-            echo "Uploaded under \`appup-catalog-dependabot/\` in \`$AWS_S3_BUCKET\` -"
-            echo "not the \`appup-recipes/\` prefix, which holds a separate catalog's"
-            echo "own test data."
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Note that signing/upload secrets are not configured yet
-        if: steps.collect.outputs.found == 'true' && steps.creds.outputs.configured == 'false'
+        if: steps.collect.outputs.found == 'true' && steps.publish.outputs.configured == 'false'
         run: |
           {
             echo "### Ready to sign and publish, but secrets are not set up yet"
