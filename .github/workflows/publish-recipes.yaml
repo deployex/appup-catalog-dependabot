@@ -95,6 +95,13 @@ jobs:
         id: diff
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
+        # Explicit `shell: bash` (rather than the step's implicit default, plain
+        # `bash -e` with no `pipefail`) so that if diff_lock.exs ever crashes -
+        # it is defensive against non-Hex-versioned deps, but not against a
+        # genuinely malformed mix.lock - the pipe into `tee` below fails the
+        # step loudly instead of silently truncating lock_diff.txt and letting
+        # last-published advance past whatever changes never got written.
+        shell: bash
         run: |
           git show "$BASE_SHA:mix.lock" > /tmp/old_mix.lock
           git show HEAD:mix.lock > /tmp/new_mix.lock
@@ -126,6 +133,9 @@ jobs:
                   ;;
                 ADDED)
                   echo "- \`$name\`: $rest - new dependency, no prior pin, skipped (nothing to hot-upgrade from)."
+                  ;;
+                OTHER)
+                  echo "- \`$name\`: $rest - **skipped**."
                   ;;
               esac
             done < /tmp/lock_diff.txt
