@@ -1,0 +1,174 @@
+name: Publish recipe appups on merge to main
+
+# Runs after a merge lands on main (or any push to it), finds every
+# dependency whose pinned version actually changed since the last commit
+# this job successfully processed, and builds the real appup Jellyfish
+# produces for each - the artifact a signed catalog (see
+# deployex/deployex#450) would eventually distribute.
+#
+# Tracks progress with a lightweight git tag, `last-published`, rather than
+# assuming "the previous commit" is always the right thing to diff against -
+# a run that never fired (a failed or cancelled workflow, two merges landing
+# close together) would otherwise silently skip a bump. The tag only moves
+# forward on success, via a plain (non-force) git push: git itself refuses
+# to move an existing tag ref to a different commit without --force, which
+# gives this a compare-and-swap for free - a second run racing against the
+# same base value loses that push outright instead of silently clobbering
+# or rewinding the marker. `concurrency` below additionally keeps runs from
+# overlapping in the first place, so losing that race should not happen in
+# practice.
+#
+# A dependency whose version went backward (DOWNGRADE) or that has no prior
+# pin at all (ADDED) is skipped and flagged, not published - Jellyfish's own
+# diff and deployex/relup-guard-elixir were never built or tested for that
+# direction, and whether to allow it at all is a decision for a human to
+# make directly, not something this pipeline should decide on its own.
+#
+# This stops at "here is the appup Jellyfish generated." Signing it and
+# uploading it to an actual recipe catalog needs a signing key and a catalog
+# repository that do not exist yet (see deployex/deployex#450). Until they
+# do, the result is only a build artifact and a job summary - there is
+# nothing here to point at a real catalog, so nothing here pretends to.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+env:
+  MIX_ENV: prod
+
+concurrency:
+  group: publish-recipes
+  cancel-in-progress: false
+
+jobs:
+  publish-recipes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Find the last published commit, or bootstrap
+        id: base
+        run: |
+          if git rev-parse --verify --quiet refs/tags/last-published >/dev/null; then
+            echo "sha=$(git rev-parse refs/tags/last-published)" >> "$GITHUB_OUTPUT"
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No \`last-published\` tag yet - this is the first run. Initializing it at the current commit; nothing to publish this time." >> "$GITHUB_STEP_SUMMARY"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup BEAM
+        if: steps.base.outputs.bootstrap == 'false'
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Diff mix.lock between the last published commit and HEAD
+        if: steps.base.outputs.bootstrap == 'false'
+        id: diff
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          git show "$BASE_SHA:mix.lock" > /tmp/old_mix.lock
+          git show HEAD:mix.lock > /tmp/new_mix.lock
+          elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null | tee /tmp/lock_diff.txt
+          if [ -s /tmp/lock_diff.txt ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -q "^BUMP " /tmp/lock_diff.txt; then
+            echo "has_bumps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_bumps=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report every dependency change found, and what happens to each
+        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_changes == 'true'
+        run: |
+          {
+            echo "### Dependency changes since the last published commit (\`${{ steps.base.outputs.sha }}\`)"
+            echo
+            while read -r kind name rest; do
+              case "$kind" in
+                BUMP)
+                  echo "- \`$name\`: $rest - will build and publish an appup"
+                  ;;
+                DOWNGRADE)
+                  echo "- \`$name\`: $rest - **downgrade, skipped**. Not something Jellyfish or relup-guard-elixir were built or tested for; needs a human decision, not an automatic one."
+                  ;;
+                ADDED)
+                  echo "- \`$name\`: $rest - new dependency, no prior pin, skipped (nothing to hot-upgrade from)."
+                  ;;
+              esac
+            done < /tmp/lock_diff.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build old and new releases and verify the hot upgrade
+        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_bumps == 'true'
+        uses: deployex/relup-guard-elixir@v1
+        with:
+          old-ref: ${{ steps.base.outputs.sha }}
+          release-name: appup_catalog_dependabot
+
+      - name: Collect only the appups for actual forward bumps
+        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_bumps == 'true'
+        id: collect
+        run: |
+          mkdir -p /tmp/to-publish
+          found=false
+          while read -r kind name rest; do
+            [ "$kind" = "BUMP" ] || continue
+            if [ -d "rel/appups/$name" ]; then
+              mkdir -p "/tmp/to-publish/$name"
+              cp -r "rel/appups/$name"/. "/tmp/to-publish/$name/"
+              found=true
+            fi
+          done < /tmp/lock_diff.txt
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the appups a signed catalog would distribute
+        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-appups
+          path: /tmp/to-publish/
+          retention-days: 90
+
+      - name: Note what signing and uploading still needs
+        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+        run: |
+          {
+            echo "### Ready to sign and publish"
+            echo "The \`published-appups\` artifact holds what a signed catalog"
+            echo "(deployex/deployex#450) would distribute. Nothing here signs or"
+            echo "uploads it yet - that needs a signing key and a catalog repository"
+            echo "that do not exist in this repository."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # No `if:` here on purpose: GitHub Actions' default condition is
+      # success(), which this satisfies exactly when nothing above actually
+      # failed - a skipped step (has_changes was false, or bootstrapping)
+      # does not count as a failure, so the tag still correctly advances in
+      # those cases. If the build/verify step above fails, this step is
+      # skipped and the tag does NOT move, so the next run retries this
+      # exact same range instead of silently treating a failed bump as
+      # already handled.
+      - name: Advance last-published to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/last-published"
