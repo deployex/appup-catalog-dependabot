@@ -44,7 +44,7 @@ defmodule AppupCatalogDependabot.MixProject do
       # Pinned at latest, not a few behind like the others: ecto >= 3.14 requires
       # decimal ~> 3.0, which only jason >= 1.4.5 is compatible with.
       {:jason, "== 1.4.5"},
-      {:finch, "== 0.23.0"},
+      {:finch, "== 0.25.0"},
       {:req, "== 0.7.2"},
       {:plug, "== 1.19.5"},
       {:bandit, "== 1.13.0"},
