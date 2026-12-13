@@ -32,8 +32,8 @@ name: Publish recipe appups on merge to main
 #
 # Signing and uploading need their own secrets on THIS repository -
 # APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, plus the
-# AWS_S3_BUCKET variable - none of which exist here yet, and none of which
-# should be copied from deployex/deployex's own secrets of the same shape:
+# AWS_DEFAULT_REGION and AWS_S3_BUCKET variables - none of which should be
+# copied from deployex/deployex's own secrets of the same shape:
 # that repo's AWS keys and RELEASE_SIGNING_KEY sign and store real
 # production release artifacts, and this repo's CI builds and compiles
 # whatever Dependabot just bumped - arbitrary third-party dependency code,
@@ -161,10 +161,12 @@ jobs:
           APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
           AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
         run: |
           if [ -n "$APPUP_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ] && \
-             [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_S3_BUCKET" ]; then
+             [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_DEFAULT_REGION" ] && \
+             [ -n "$AWS_S3_BUCKET" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -199,7 +201,7 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: sa-east-1
+          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
           AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
         run: |
           for file in /tmp/to-publish/*/*.appup /tmp/to-publish/*/*.appup.sig; do
@@ -222,8 +224,9 @@ jobs:
             echo "### Ready to sign and publish, but secrets are not set up yet"
             echo "The \`published-appups\` artifact holds what a signed catalog would"
             echo "distribute. Nothing was signed or uploaded this run - \`APPUP_SIGNING_KEY\`,"
-            echo "\`AWS_ACCESS_KEY_ID\`, \`AWS_SECRET_ACCESS_KEY\`, or the \`AWS_S3_BUCKET\`"
-            echo "variable are not configured on this repository yet. See this workflow's"
+            echo "\`AWS_ACCESS_KEY_ID\`, \`AWS_SECRET_ACCESS_KEY\`, or the"
+            echo "\`AWS_DEFAULT_REGION\` / \`AWS_S3_BUCKET\` variables are not configured"
+            echo "on this repository yet. See this workflow's"
             echo "own header comment for why these are deliberately not copied from"
             echo "deployex/deployex's secrets of the same shape."
           } >> "$GITHUB_STEP_SUMMARY"
