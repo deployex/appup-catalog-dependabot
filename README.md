@@ -11,8 +11,12 @@ one of them moves.
 ## What this deliberately does *not* do
 
 - No signing - nothing here produces a trusted artifact.
-- No validation - no authored fixture-app test, no model review of whether the
-  generated appup is actually safe.
+- No semantic validation - no authored fixture-app test, no model review of whether the
+  generated appup is actually *safe*. What is checked is narrower and purely mechanical:
+  that the generated appup actually *applies* - boots the old release for real, drives it
+  through `release_handler` (unpack, relup, install, make_permanent), and confirms the
+  node ends up on the new version without restarting. A mechanically functional appup can
+  still be a semantically wrong one.
 - No publishing - nothing gets uploaded anywhere. Generated appups are posted as a PR
   comment and a build artifact, for a human to look at, and nothing else.
 
@@ -27,19 +31,33 @@ partial"). Nothing here is wired to that yet.
 
 1. `.github/dependabot.yml` watches the `mix` ecosystem weekly and opens one PR per
    library that has a newer version.
-2. `.github/workflows/appup-on-bump.yaml` triggers on a Dependabot PR and:
-   - Checks out the PR's base commit (the old version), builds and releases it - this
-     seeds the "previous release" Jellyfish's `GenAppup` diffs against.
-   - Checks out the PR's head commit (the new version) without wiping that build,
-     builds and releases again - this is the actual diff step, and it's where the
-     appup gets generated.
-   - Posts whatever Jellyfish generated as a PR comment, and uploads it as a build
-     artifact. Nothing more happens.
+2. `.github/workflows/appup-on-bump.yaml` triggers on a Dependabot PR and runs two
+   independent jobs, both gated to `github.actor == 'dependabot[bot]'`:
+   - `generate-appup`: checks out the PR's base commit (the old version), builds and
+     releases it - this seeds the "previous release" Jellyfish's `GenAppup` diffs
+     against. Then checks out the PR's head commit (the new version) without wiping
+     that build, and builds and releases again - this is the actual diff step, and
+     it's where the appup gets generated. Whatever Jellyfish generated is posted as a
+     PR comment and uploaded as a build artifact.
+   - `verify-hot-upgrade`: boots the old release as a real daemon and applies the
+     generated appup against it for real, via
+     [`deployex/relup-guard-elixir`](https://github.com/deployex/relup-guard-elixir) -
+     unpack, synthesize the relup, `check_install_release`, `install_release`,
+     `make_permanent` - then confirms the node actually ended up on the new version
+     without its OS process restarting. This is the validation step: it does not know
+     or care whether the upgrade was semantically correct, only whether it actually
+     went through against a live node.
 
-Verified locally before relying on CI to prove it: pinning `gettext` at `1.0.0`,
-releasing, bumping to `1.0.2`, and releasing again produced a real appup
-(`rel/appups/gettext/1.0.0_to_1.0.2.appup`) - confirming the seed-then-rebuild mechanism
-actually works before trusting Dependabot and CI to exercise it on a schedule.
+Verified locally before relying on CI to prove either job: pinning `gettext` at
+`1.0.0`, releasing, bumping to `1.0.2`, and releasing again produced a real appup
+(`rel/appups/gettext/1.0.0_to_1.0.2.appup`), confirming the seed-then-rebuild mechanism
+works.
+Then, for `verify-hot-upgrade`: booting that old release and running the same
+unpack/relup/install/make_permanent sequence `relup-guard-elixir` drives in CI against
+it locally, which completed with `RELUP_GUARD_OK`, an unchanged OS pid, and a fresh-boot
+comparison with zero differences - confirming the appup Jellyfish generated is not just
+present but functional, before trusting Dependabot and CI to exercise both on a
+schedule.
 
 ## Tracked libraries
 
