@@ -291,8 +291,14 @@ jobs:
       # step runs, in the runner's own temp directory, never logged, and
       # removed (via trap, so it is cleaned up even if signing fails
       # partway through) before the step ends.
+      # mix jellyfish.sign needs to run from a real Mix project that actually
+      # has jellyfish built - packages/<package>, not the repo root, which
+      # has had no mix.exs of its own since the per-package restructure
+      # (#23). The appup paths themselves stay absolute (/tmp/to-publish/...)
+      # so the glob below is unaffected by which directory this runs from.
       - name: Sign the collected appups
         if: steps.creds.outputs.configured == 'true'
+        working-directory: packages/${{ matrix.package }}
         env:
           APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
         run: |
