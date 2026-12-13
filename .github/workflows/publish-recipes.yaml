@@ -261,11 +261,20 @@ jobs:
             [ "$kind" = "BUMP" ] || continue
             [ -d "/tmp/to-publish/${{ matrix.package }}/$name" ] || continue
             tag="${name}-${old_version}-${new_version}"
-            if git ls-remote --exit-code --tags "https://github.com/${{ github.repository }}" "refs/tags/$tag" >/dev/null 2>&1; then
+            # Both this existence check and the push below need the same
+            # auth header - actions/checkout ran with persist-credentials:
+            # false, so there is no ambient credential for an unauthenticated
+            # git command to fall back to against this private repo. Without
+            # it, ls-remote fails outright (not "tag not found", a genuine
+            # auth error), the check silently treats that as "doesn't exist",
+            # and the push below is left to report the real "already exists"
+            # - confirmed the hard way on this exact tag.
+            auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            if git -c http.extraheader="$auth_header" ls-remote --exit-code --tags "https://github.com/${{ github.repository }}" "refs/tags/$tag" >/dev/null 2>&1; then
               echo "Tag $tag already exists - this exact bump was published before, nothing new to record."
               continue
             fi
-            git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            git -c http.extraheader="$auth_header" \
               push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/$tag"
           done < /tmp/lock_diff.txt
 
@@ -400,10 +409,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ needs.detect.outputs.base_sha }}
         run: |
-          current=$(git ls-remote "https://github.com/${{ github.repository }}" refs/tags/last-published | cut -f1)
+          # Both this check and the push below need the same auth header -
+          # see the identical comment on "Tag each published bump" above for
+          # why an unauthenticated git command against this private repo
+          # does not fail the way "tag/ref not found" would, it fails as a
+          # flat auth error, which an unguarded check would misread as
+          # "nothing there yet" instead of "could not tell."
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          current=$(git -c http.extraheader="$auth_header" ls-remote "https://github.com/${{ github.repository }}" refs/tags/last-published | cut -f1)
           if [ -n "$current" ] && [ "$current" != "$BASE_SHA" ]; then
             echo "::error title=last-published moved unexpectedly::Expected it to still be at ${BASE_SHA}, found ${current} instead - refusing to force-push over a change this run did not account for."
             exit 1
           fi
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+          git -c http.extraheader="$auth_header" \
             push --force "https://github.com/${{ github.repository }}" "HEAD:refs/tags/last-published"
