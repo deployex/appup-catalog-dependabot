@@ -24,13 +24,19 @@ name: Publish recipe appups on merge to main
 # assuming "the previous commit" is always the right thing to diff against -
 # a run that never fired (a failed or cancelled workflow, two merges landing
 # close together) would otherwise silently skip a bump. The tag only moves
-# forward on success, via a plain (non-force) git push: git itself refuses
-# to move an existing tag ref to a different commit without --force, which
-# gives this a compare-and-swap for free - a second run racing against the
-# same base value loses that push outright instead of silently clobbering
-# or rewinding the marker. `concurrency` below additionally keeps runs from
-# overlapping in the first place, so losing that race should not happen in
-# practice.
+# forward on success, by advance-tag force-pushing it to the new commit -
+# force is required because a tag has no fast-forward concept the way a
+# branch does, so a plain push cannot move one that already exists even on
+# a clean, uncontested advance with nothing else racing (confirmed the hard
+# way: every run after the tag's first bootstrap push failed here, for
+# exactly this reason, until this was fixed). Since --force bypasses git's
+# own protection against overwriting someone else's change, advance-tag
+# does the compare-and-swap itself instead: it checks the remote tag still
+# points where this run expects before force-pushing over it, and aborts if
+# not. `concurrency` below additionally keeps runs from overlapping in the
+# first place, so hitting that case in practice would mean the concurrency
+# group itself failed to do its job, not that this is the only thing
+# preventing it.
 #
 # A dependency whose version went backward (DOWNGRADE) or that has no prior
 # pin at all (ADDED) is skipped and flagged, not published - Jellyfish's own
@@ -47,6 +53,11 @@ name: Publish recipe appups on merge to main
 # differ when a package's own tracked library pulls in a transitive bump of
 # its own (e.g. a newer bandit pulling a newer hpax), which can produce a
 # second appup inside the same package's build.
+#
+# Every published bump also gets its own git tag, <app>-<from>-<to> (e.g.
+# decimal-3.2.0-3.2.1) - a durable, human-browsable marker of exactly which
+# version transition it points at, independent of last-published. Expected
+# to accumulate indefinitely; nothing here prunes them.
 #
 # Signing and uploading need their own secrets on THIS repository -
 # APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, plus the
@@ -230,6 +241,34 @@ jobs:
           done < /tmp/lock_diff.txt
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
+      # One tag per published bump, <app>-<from>-<to> (e.g. decimal-3.2.0-3.2.1),
+      # separate from last-published - a durable, human-browsable marker of
+      # exactly which version transition this ref points at, independent of
+      # the high-water-mark mechanism. Unlike last-published, each of these is
+      # a brand-new tag name almost every time (the same app/from/to triple
+      # essentially never recurs), so a plain push is enough - no force, no
+      # compare-and-swap needed. The one real exception is a re-run after a
+      # prior partial failure republishing the same bump: checking existence
+      # first makes that idempotent instead of a confusing push error, and
+      # accumulating many of these tags over time is expected, not a problem
+      # to prune.
+      - name: Tag each published bump
+        if: steps.collect.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while read -r kind name old_version new_version; do
+            [ "$kind" = "BUMP" ] || continue
+            [ -d "/tmp/to-publish/${{ matrix.package }}/$name" ] || continue
+            tag="${name}-${old_version}-${new_version}"
+            if git ls-remote --exit-code --tags "https://github.com/${{ github.repository }}" "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "Tag $tag already exists - this exact bump was published before, nothing new to record."
+              continue
+            fi
+            git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/$tag"
+          done < /tmp/lock_diff.txt
+
       - name: Check whether signing and upload secrets are configured
         if: steps.collect.outputs.found == 'true'
         id: creds
@@ -331,9 +370,34 @@ jobs:
         with:
           persist-credentials: false
 
+      # A plain (non-force) push can create a brand-new tag, but can never
+      # move one that already exists - not just on a conflicting value, on
+      # ANY value, even a clean, uncontested advance with nothing else
+      # racing. Tags have no fast-forward concept the way branches do, so
+      # the "git refuses to move an existing ref without --force" property
+      # this was built around rejects every single advance after the very
+      # first one, not just genuine conflicts - confirmed the hard way: this
+      # step failed on every run after the tag's bootstrap commit, and
+      # last-published never once advanced past it.
+      #
+      # --force is required to actually move it, so the compare-and-swap has
+      # to be done explicitly instead: check the remote tag still points at
+      # BASE_SHA (what this run started from) immediately before pushing. If
+      # something else already moved it, this aborts rather than
+      # force-pushing over a change it did not account for. The
+      # `concurrency` group at the top of this workflow should make that
+      # window impossible in practice, but this is cheap insurance against
+      # ever trusting that alone. An empty $current (the tag does not exist
+      # yet) skips the check - --force still creates it correctly.
       - name: Advance last-published to this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
         run: |
+          current=$(git ls-remote "https://github.com/${{ github.repository }}" refs/tags/last-published | cut -f1)
+          if [ -n "$current" ] && [ "$current" != "$BASE_SHA" ]; then
+            echo "::error title=last-published moved unexpectedly::Expected it to still be at ${BASE_SHA}, found ${current} instead - refusing to force-push over a change this run did not account for."
+            exit 1
+          fi
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/last-published"
+            push --force "https://github.com/${{ github.repository }}" "HEAD:refs/tags/last-published"
