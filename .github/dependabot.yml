@@ -1,0 +1,83 @@
+version: 2
+
+# One entry per packages/<library>/ project, each watching only its own mix.exs
+# and mix.lock - every project has exactly one tracked dependency (plus
+# jellyfish), so a Dependabot PR here always targets a single, fully isolated
+# directory, never a shared manifest with other libraries' version constraints
+# in it.
+updates:
+  - package-ecosystem: "mix"
+    directory: "/packages/bandit"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/broadway"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/decimal"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/ecto"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/finch"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/gettext"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/hpax"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/jason"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/mint"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/oban"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/phoenix"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/plug"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/req"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/telemetry_metrics"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
+  - package-ecosystem: "mix"
+    directory: "/packages/websock"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 20
