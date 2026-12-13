@@ -47,7 +47,7 @@ defmodule AppupCatalogDependabot.MixProject do
       {:finch, "== 0.23.0"},
       {:req, "== 0.7.2"},
       {:plug, "== 1.19.5"},
-      {:bandit, "== 1.13.0"},
+      {:bandit, "== 1.15.0"},
       {:telemetry_metrics, "== 1.2.0"},
       {:gettext, "== 1.0.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
