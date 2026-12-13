@@ -1,10 +1,24 @@
 name: Publish recipe appups on merge to main
 
-# Runs after a merge lands on main (or any push to it), finds every
-# dependency whose pinned version actually changed since the last commit
-# this job successfully processed, and builds the real appup Jellyfish
-# produces for each - the artifact a signed catalog (see
-# deployex/deployex#450) would eventually distribute.
+# Runs after a merge lands on main (or any push to it) and finds, in every
+# packages/<library>/ project, every dependency whose pinned version actually
+# changed since the last commit this job successfully processed - then builds
+# the real appup Jellyfish produces for each, the artifact a signed catalog
+# (see deployex/deployex#450) would eventually distribute.
+#
+# Three jobs:
+#   - detect: finds the last-published commit (or bootstraps), diffs every
+#     package's own mix.lock against it, and reports the result. Its output
+#     is the list of packages that have at least one forward bump - the
+#     matrix the next job runs over.
+#   - build-and-publish: one matrix entry per package detect flagged, each
+#     building/verifying/signing/uploading entirely inside its own
+#     packages/<library>/ directory - no shared mix.lock, so nothing one
+#     package's bump does can affect another's build, even if several land
+#     in the same push.
+#   - advance-tag: moves `last-published` to this commit, but only once
+#     detect succeeded and build-and-publish either succeeded or had nothing
+#     to do (skipped) - never after an actual build/verify failure.
 #
 # Tracks progress with a lightweight git tag, `last-published`, rather than
 # assuming "the previous commit" is always the right thing to diff against -
@@ -26,24 +40,27 @@ name: Publish recipe appups on merge to main
 #
 # Once an appup is built, it is signed (mix jellyfish.sign, an Ed25519
 # signature over the exact bytes) and uploaded to S3, under
-# appup-catalog-dependabot/<app>/<from>_to_<to>.appup(.sig) - deliberately
-# its own prefix, separate from appup-recipes/, which already holds a real
-# signed recipe from a different, unrelated effort this should never touch.
+# appup-catalog-dependabot/<package>/<app>/<from>_to_<to>.appup(.sig) -
+# deliberately its own prefix, separate from appup-recipes/, which already
+# holds a real signed recipe from a different, unrelated effort this should
+# never touch. <package> and <app> are usually the same name - they can
+# differ when a package's own tracked library pulls in a transitive bump of
+# its own (e.g. a newer bandit pulling a newer hpax), which can produce a
+# second appup inside the same package's build.
 #
 # Signing and uploading need their own secrets on THIS repository -
 # APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, plus the
 # AWS_DEFAULT_REGION and AWS_S3_BUCKET variables - none of which should be
-# copied from deployex/deployex's own secrets of the same shape:
-# that repo's AWS keys and RELEASE_SIGNING_KEY sign and store real
-# production release artifacts, and this repo's CI builds and compiles
-# whatever Dependabot just bumped - arbitrary third-party dependency code,
-# by design, every day. Sharing a key or credential across that boundary
-# would mean a bug or a compromised dependency here could reach the same
-# key that signs real deployex releases. Until a dedicated signing key and
-# AWS credential are provisioned here, signing and uploading are skipped
-# with a note in the job summary explaining why - everything up to that
-# point (build, verify, collect) still runs and still advances the
-# last-published tag.
+# copied from deployex/deployex's own secrets of the same shape: that repo's
+# AWS keys and RELEASE_SIGNING_KEY sign and store real production release
+# artifacts, and this repo's CI builds and compiles whatever Dependabot just
+# bumped - arbitrary third-party dependency code, by design, every day.
+# Sharing a key or credential across that boundary would mean a bug or a
+# compromised dependency here could reach the same key that signs real
+# deployex releases. Until a dedicated signing key and AWS credential are
+# provisioned here, signing and uploading are skipped with a note in the job
+# summary explaining why - everything up to that point (build, verify,
+# collect) still runs and still advances the last-published tag.
 
 on:
   push:
@@ -60,9 +77,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish-recipes:
+  detect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    outputs:
+      bootstrap: ${{ steps.base.outputs.bootstrap }}
+      base_sha: ${{ steps.base.outputs.sha }}
+      packages: ${{ steps.diff.outputs.packages }}
+      has_bumps: ${{ steps.diff.outputs.has_bumps }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -90,82 +111,127 @@ jobs:
           otp-version: 29
           elixir-version: 1.20.5
 
-      - name: Diff mix.lock between the last published commit and HEAD
+      - name: Diff every package's mix.lock between the last published commit and HEAD
         if: steps.base.outputs.bootstrap == 'false'
         id: diff
+        shell: bash
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-        # Explicit `shell: bash` (rather than the step's implicit default, plain
-        # `bash -e` with no `pipefail`) so that if diff_lock.exs ever crashes -
-        # it is defensive against non-Hex-versioned deps, but not against a
-        # genuinely malformed mix.lock - the pipe into `tee` below fails the
-        # step loudly instead of silently truncating lock_diff.txt and letting
-        # last-published advance past whatever changes never got written.
-        shell: bash
+        # Explicit `shell: bash` (rather than the implicit default, plain `bash -e`
+        # with no `pipefail`) so that if diff_lock.exs ever crashes - it is
+        # defensive against non-Hex-versioned deps, but not against a genuinely
+        # malformed mix.lock - this step fails loudly instead of silently
+        # treating a truncated result as the whole answer.
         run: |
-          git show "$BASE_SHA:mix.lock" > /tmp/old_mix.lock
-          git show HEAD:mix.lock > /tmp/new_mix.lock
-          elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null | tee /tmp/lock_diff.txt
-          if [ -s /tmp/lock_diff.txt ]; then
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -q "^BUMP " /tmp/lock_diff.txt; then
-            echo "has_bumps=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_bumps=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "### Dependency changes since the last published commit (\`$BASE_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Report every dependency change found, and what happens to each
-        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_changes == 'true'
-        run: |
-          {
-            echo "### Dependency changes since the last published commit (\`${{ steps.base.outputs.sha }}\`)"
-            echo
+          packages_json="[]"
+          any_changes=false
+
+          for dir in packages/*/; do
+            pkg=$(basename "$dir")
+
+            # A package that did not exist yet at the last published commit has
+            # no old mix.lock to diff against, and nothing has been published
+            # for it before - nothing to compare.
+            git cat-file -e "$BASE_SHA:packages/$pkg/mix.lock" 2>/dev/null || continue
+
+            git show "$BASE_SHA:packages/$pkg/mix.lock" > /tmp/old_mix.lock
+            git show "HEAD:packages/$pkg/mix.lock" > /tmp/new_mix.lock
+            elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null > /tmp/lock_diff.txt
+
+            [ -s /tmp/lock_diff.txt ] || continue
+            any_changes=true
+
             while read -r kind name rest; do
               case "$kind" in
                 BUMP)
-                  echo "- \`$name\`: $rest - will build and publish an appup"
+                  echo "- \`$pkg\`/\`$name\`: $rest - will build and publish an appup" >> "$GITHUB_STEP_SUMMARY"
+                  packages_json=$(echo "$packages_json" | jq -c --arg pkg "$pkg" '. + [$pkg] | unique')
                   ;;
                 DOWNGRADE)
-                  echo "- \`$name\`: $rest - **downgrade, skipped**. Not something Jellyfish or relup-guard-elixir were built or tested for; needs a human decision, not an automatic one."
+                  echo "- \`$pkg\`/\`$name\`: $rest - **downgrade, skipped**. Not something Jellyfish or relup-guard-elixir were built or tested for; needs a human decision, not an automatic one." >> "$GITHUB_STEP_SUMMARY"
                   ;;
                 ADDED)
-                  echo "- \`$name\`: $rest - new dependency, no prior pin, skipped (nothing to hot-upgrade from)."
+                  echo "- \`$pkg\`/\`$name\`: $rest - new dependency, no prior pin, skipped (nothing to hot-upgrade from)." >> "$GITHUB_STEP_SUMMARY"
                   ;;
                 OTHER)
-                  echo "- \`$name\`: $rest - **skipped**."
+                  echo "- \`$pkg\`/\`$name\`: $rest - **skipped**." >> "$GITHUB_STEP_SUMMARY"
                   ;;
               esac
             done < /tmp/lock_diff.txt
-          } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          if [ "$any_changes" = "false" ]; then
+            echo "No dependency changes found in any package." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "packages=$packages_json" >> "$GITHUB_OUTPUT"
+          if [ "$packages_json" = "[]" ]; then
+            echo "has_bumps=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_bumps=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-publish:
+    needs: detect
+    if: needs.detect.outputs.has_bumps == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJson(needs.detect.outputs.packages) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
 
       - name: Build old and new releases and verify the hot upgrade
-        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_bumps == 'true'
         uses: deployex/relup-guard-elixir@v1
         with:
-          old-ref: ${{ steps.base.outputs.sha }}
+          old-ref: ${{ needs.detect.outputs.base_sha }}
           release-name: appup_catalog_dependabot
+          working-directory: packages/${{ matrix.package }}
+
+      - name: Re-diff this package's mix.lock to know which appups are real forward bumps
+        shell: bash
+        env:
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+          PKG: ${{ matrix.package }}
+        run: |
+          git show "$BASE_SHA:packages/$PKG/mix.lock" > /tmp/old_mix.lock
+          git show "HEAD:packages/$PKG/mix.lock" > /tmp/new_mix.lock
+          elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null > /tmp/lock_diff.txt
 
       - name: Collect only the appups for actual forward bumps
-        if: steps.base.outputs.bootstrap == 'false' && steps.diff.outputs.has_bumps == 'true'
         id: collect
+        env:
+          PKG: ${{ matrix.package }}
         run: |
           mkdir -p /tmp/to-publish
           found=false
           while read -r kind name rest; do
             [ "$kind" = "BUMP" ] || continue
-            if [ -d "rel/appups/$name" ]; then
-              mkdir -p "/tmp/to-publish/$name"
-              cp -r "rel/appups/$name"/. "/tmp/to-publish/$name/"
+            if [ -d "packages/$PKG/rel/appups/$name" ]; then
+              mkdir -p "/tmp/to-publish/$PKG/$name"
+              cp -r "packages/$PKG/rel/appups/$name"/. "/tmp/to-publish/$PKG/$name/"
               found=true
             fi
           done < /tmp/lock_diff.txt
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
       - name: Check whether signing and upload secrets are configured
-        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+        if: steps.collect.outputs.found == 'true'
         id: creds
         env:
           APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
@@ -194,15 +260,15 @@ jobs:
           key_file=$(mktemp)
           trap 'rm -f "$key_file"' EXIT
           printf '%s' "$APPUP_SIGNING_KEY" > "$key_file"
-          for appup in /tmp/to-publish/*/*.appup; do
+          for appup in /tmp/to-publish/*/*/*.appup; do
             mix jellyfish.sign "$appup" --key "$key_file"
           done
 
       - name: Upload the signed appups as a build artifact too
-        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+        if: steps.collect.outputs.found == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: published-appups
+          name: published-appups-${{ matrix.package }}
           path: /tmp/to-publish/
           retention-days: 90
 
@@ -214,11 +280,12 @@ jobs:
           AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
           AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
         run: |
-          for file in /tmp/to-publish/*/*.appup /tmp/to-publish/*/*.appup.sig; do
+          for file in /tmp/to-publish/*/*/*.appup /tmp/to-publish/*/*/*.appup.sig; do
             [ -f "$file" ] || continue
             app=$(basename "$(dirname "$file")")
+            pkg=$(basename "$(dirname "$(dirname "$file")")")
             name=$(basename "$file")
-            aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
+            aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$pkg/$app/$name"
           done
           {
             echo "### Published to S3"
@@ -228,27 +295,42 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Note that signing/upload secrets are not configured yet
-        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true' && steps.creds.outputs.configured == 'false'
+        if: steps.collect.outputs.found == 'true' && steps.creds.outputs.configured == 'false'
         run: |
           {
             echo "### Ready to sign and publish, but secrets are not set up yet"
-            echo "The \`published-appups\` artifact holds what a signed catalog would"
-            echo "distribute. Nothing was signed or uploaded this run - \`APPUP_SIGNING_KEY\`,"
-            echo "\`AWS_ACCESS_KEY_ID\`, \`AWS_SECRET_ACCESS_KEY\`, or the"
-            echo "\`AWS_DEFAULT_REGION\` / \`AWS_S3_BUCKET\` variables are not configured"
-            echo "on this repository yet. See this workflow's"
-            echo "own header comment for why these are deliberately not copied from"
-            echo "deployex/deployex's secrets of the same shape."
+            echo "The \`published-appups-${{ matrix.package }}\` artifact holds what a"
+            echo "signed catalog would distribute. Nothing was signed or uploaded this"
+            echo "run - \`APPUP_SIGNING_KEY\`, \`AWS_ACCESS_KEY_ID\`,"
+            echo "\`AWS_SECRET_ACCESS_KEY\`, or the \`AWS_DEFAULT_REGION\` /"
+            echo "\`AWS_S3_BUCKET\` variables are not configured on this repository yet."
+            echo "See this workflow's own header comment for why these are"
+            echo "deliberately not copied from deployex/deployex's secrets of the"
+            echo "same shape."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # No `if:` here on purpose: GitHub Actions' default condition is
-      # success(), which this satisfies exactly when nothing above actually
-      # failed - a skipped step (has_changes was false, or bootstrapping)
-      # does not count as a failure, so the tag still correctly advances in
-      # those cases. If the build/verify step above fails, this step is
-      # skipped and the tag does NOT move, so the next run retries this
-      # exact same range instead of silently treating a failed bump as
-      # already handled.
+  # No `if:` beyond the result checks below: GitHub Actions' default condition
+  # is success(), which `always()` overrides so this still runs to check those
+  # results even if build-and-publish was skipped outright (no bumps found) -
+  # a skipped job is neither a success nor a failure, so without always() this
+  # job would never run on that path and the tag would never advance for a
+  # bootstrap or no-op push. If any matrix entry in build-and-publish actually
+  # failed, its result is "failure" even with fail-fast: false, which is
+  # excluded here on purpose - the next run then retries this exact same
+  # range instead of silently treating a failed bump as already handled.
+  advance-tag:
+    needs: [detect, build-and-publish]
+    if: |
+      always() &&
+      needs.detect.result == 'success' &&
+      (needs.build-and-publish.result == 'success' || needs.build-and-publish.result == 'skipped')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Advance last-published to this commit
         env:
           GH_TOKEN: ${{ github.token }}

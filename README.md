@@ -4,9 +4,11 @@ A mechanical-only test: can Dependabot's own version-bump cadence drive Jellyfis
 generating real candidate appups for common Elixir libraries, continuously, with no
 human or model in the loop?
 
-This app does nothing. It exists purely so Dependabot tracks the versions of the
-libraries pinned in `mix.exs`, and so Jellyfish has real compiled code to diff whenever
-one of them moves.
+This app does nothing. Each tracked library lives in its own standalone project under
+`packages/<library>/`, with its own `mix.exs`/`mix.lock` and no shared dependency state
+with any other tracked library - purely so Dependabot tracks the pinned version in
+isolation, and so Jellyfish has real compiled code to diff whenever it moves, with no
+risk of one library's version requirements ever conflicting with another's.
 
 ## What this deliberately does *not* do
 
@@ -31,16 +33,20 @@ partial"). Nothing here is wired to that yet.
 
 ![Generate and verify appup for Dependabot bump](docs/appup-on-bump.svg)
 
-1. `.github/dependabot.yml` watches the `mix` ecosystem daily and opens one PR per
-   library that has a newer version.
+1. `.github/dependabot.yml` has one entry per `packages/<library>/` project, each
+   watching only its own `mix.exs`/`mix.lock` - a Dependabot PR here always touches
+   exactly one isolated package, never a shared manifest with other libraries'
+   version constraints in it.
 2. `.github/workflows/appup-on-bump.yaml` triggers on a Dependabot PR and runs two
-   independent jobs, both gated to `github.actor == 'dependabot[bot]'`:
+   independent jobs, both gated to `github.actor == 'dependabot[bot]'`. Both start by
+   working out which single `packages/<library>/` directory the PR touches
+   (`scripts/which_package_changed.sh`), then build and verify only inside it:
    - `generate-appup`: checks out the PR's base commit (the old version), builds and
-     releases it - this seeds the "previous release" Jellyfish's `GenAppup` diffs
-     against. Then checks out the PR's head commit (the new version) without wiping
-     that build, and builds and releases again - this is the actual diff step, and
-     it's where the appup gets generated. Whatever Jellyfish generated is posted as a
-     PR comment and uploaded as a build artifact.
+     releases that one package - this seeds the "previous release" Jellyfish's
+     `GenAppup` diffs against. Then checks out the PR's head commit (the new version)
+     without wiping that build, and builds and releases again - this is the actual
+     diff step, and it's where the appup gets generated. Whatever Jellyfish generated
+     is posted as a PR comment and uploaded as a build artifact.
    - `verify-hot-upgrade`: boots the old release as a real daemon and applies the
      generated appup against it for real, via
      [`deployex/relup-guard-elixir`](https://github.com/deployex/relup-guard-elixir) -
@@ -63,8 +69,20 @@ schedule.
 
 ## Tracked libraries
 
-Pinned a few versions behind latest on purpose (exact `==` requirements), so Dependabot
-has a real, concrete bump to propose for each one: `phoenix`, `ecto`, `oban`,
-`broadway`, `jason`, `finch`, `req`, `plug`, `bandit`, `telemetry_metrics`, `gettext`.
-`jason` is the one exception - pinned at latest, since `ecto >= 3.14` requires
-`decimal ~> 3.0`, which only `jason >= 1.4.5` satisfies.
+Each of these is its own standalone project under `packages/<name>/`, pinned a version
+or two behind latest on purpose (exact `==` requirement), so Dependabot has a real,
+concrete bump to propose for each one, fully independent of every other package's own
+pin: `bandit`, `broadway`, `decimal`, `ecto`, `finch`, `gettext`, `hpax`, `jason`,
+`mint`, `oban`, `phoenix`, `plug`, `req`, `telemetry_metrics`, `websock`.
+
+`decimal`, `hpax`, `mint`, and `websock` are not top-level application dependencies in
+any real project - they're transitive dependencies of some of the others (`hpax`/`mint`
+come in via `bandit`/`finch`, `decimal` via `ecto`, `websock` via `bandit`). Dependabot
+only ever proposes a bump for something listed directly in a `mix.exs` it watches - its
+`allow: dependency-type: indirect/all` setting has no effect for Hex projects
+([dependabot-core#16907](https://github.com/dependabot/dependabot-core/issues/16907)) -
+so each gets its own package here specifically so its own version bumps are exercised
+too, not just whatever its parent's requirement happens to resolve to.
+
+`mix/shared.exs` holds everything these 15 `mix.exs` files would otherwise duplicate;
+each one only supplies its own tracked dependency.

@@ -5,11 +5,12 @@ name: Manually generate and verify an appup
 # propose that exact bump - useful to pre-test a jump before it lands as a
 # real PR, or to re-run one that failed.
 #
-# Builds two throwaway commits in the job's own checkout (never pushed):
-# one seeding the library at from_version, one bumping it to to_version -
-# the same seed-then-rebuild shape appup-on-bump.yaml gets for free from a
-# Dependabot PR's base/head commits - then runs the identical
-# deployex/relup-guard-elixir pipeline against them.
+# Builds two throwaway commits in the job's own checkout (never pushed): one
+# seeding the chosen package's library at from_version, one bumping it to
+# to_version - the same seed-then-rebuild shape appup-on-bump.yaml gets for
+# free from a Dependabot PR's base/head commits - then runs the identical
+# deployex/relup-guard-elixir pipeline against them, scoped to that one
+# package's own isolated directory.
 
 on:
   workflow_dispatch:
@@ -19,17 +20,21 @@ on:
         required: true
         type: choice
         options:
-          - phoenix
-          - ecto
-          - oban
-          - broadway
-          - jason
-          - finch
-          - req
-          - plug
           - bandit
-          - telemetry_metrics
+          - broadway
+          - decimal
+          - ecto
+          - finch
           - gettext
+          - hpax
+          - jason
+          - mint
+          - oban
+          - phoenix
+          - plug
+          - req
+          - telemetry_metrics
+          - websock
       from_version:
         description: "Version to seed the previous release with, e.g. 1.0.0"
         required: true
@@ -61,37 +66,49 @@ jobs:
           otp-version: 29
           elixir-version: 1.20.5
 
-      # Pins the chosen library at from_version and regenerates mix.lock to
-      # match, then commits locally only if that actually changed anything -
-      # from_version is very often whatever is already pinned (the natural
-      # way to say "seed from what's current"), and `git commit` with
-      # nothing staged would otherwise fail this step outright.
+      # Pins the chosen library at from_version and regenerates that package's
+      # own mix.lock to match, then commits locally only if that actually
+      # changed anything - from_version is very often whatever is already
+      # pinned (the natural way to say "seed from what's current"), and
+      # `git commit` with nothing staged would otherwise fail this step
+      # outright.
       - name: Seed the previous release at from_version
         id: seed
         env:
           LIBRARY: ${{ inputs.library }}
           FROM_VERSION: ${{ inputs.from_version }}
         run: |
-          perl -i -pe 's/\{:\Q$ENV{LIBRARY}\E,\s*"==\s*[^"]*"\}/{:$ENV{LIBRARY}, "== $ENV{FROM_VERSION}"}/' mix.exs
-          grep -qF "{:${LIBRARY}, \"== ${FROM_VERSION}\"}" mix.exs || {
-            echo "::error title=Library not found::'${LIBRARY}' was not found as a {:${LIBRARY}, \"== ...\"} dependency in mix.exs - check the exact spelling against the tracked libraries list."
+          mix_exs="packages/${LIBRARY}/mix.exs"
+          [ -f "$mix_exs" ] || {
+            echo "::error title=Unknown package::packages/${LIBRARY}/ does not exist - check the exact spelling against the tracked libraries list."
             exit 1
           }
-          mix deps.get
+          perl -i -pe 's/\{:\Q$ENV{LIBRARY}\E,\s*"==\s*[^"]*"\}/{:$ENV{LIBRARY}, "== $ENV{FROM_VERSION}"}/' "$mix_exs"
+          grep -qF "{:${LIBRARY}, \"== ${FROM_VERSION}\"}" "$mix_exs" || {
+            echo "::error title=Substitution did not match::Could not find a {:${LIBRARY}, \"== ...\"} dependency inside ${mix_exs} to rewrite."
+            exit 1
+          }
+          (cd "packages/${LIBRARY}" && mix deps.get)
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add mix.exs mix.lock
+          git add "packages/${LIBRARY}/mix.exs" "packages/${LIBRARY}/mix.lock"
           git diff --cached --quiet || git commit -q -m "manual: seed ${LIBRARY} ${FROM_VERSION}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "dir=packages/${LIBRARY}" >> "$GITHUB_OUTPUT"
 
       - name: Bump to to_version
         env:
           LIBRARY: ${{ inputs.library }}
           TO_VERSION: ${{ inputs.to_version }}
         run: |
-          perl -i -pe 's/\{:\Q$ENV{LIBRARY}\E,\s*"==\s*[^"]*"\}/{:$ENV{LIBRARY}, "== $ENV{TO_VERSION}"}/' mix.exs
-          mix deps.get
-          git add mix.exs mix.lock
+          mix_exs="packages/${LIBRARY}/mix.exs"
+          perl -i -pe 's/\{:\Q$ENV{LIBRARY}\E,\s*"==\s*[^"]*"\}/{:$ENV{LIBRARY}, "== $ENV{TO_VERSION}"}/' "$mix_exs"
+          grep -qF "{:${LIBRARY}, \"== ${TO_VERSION}\"}" "$mix_exs" || {
+            echo "::error title=Substitution did not match::Could not find a {:${LIBRARY}, \"== ...\"} dependency inside ${mix_exs} to rewrite."
+            exit 1
+          }
+          (cd "packages/${LIBRARY}" && mix deps.get)
+          git add "packages/${LIBRARY}/mix.exs" "packages/${LIBRARY}/mix.lock"
           git commit -q -m "manual: bump ${LIBRARY} ${{ inputs.from_version }} -> ${TO_VERSION}"
 
       - name: Check from_version and to_version actually differ
@@ -108,9 +125,11 @@ jobs:
         with:
           old-ref: ${{ steps.seed.outputs.sha }}
           release-name: appup_catalog_dependabot
+          working-directory: ${{ steps.seed.outputs.dir }}
 
       - name: Collect whatever appups were generated
         id: collect
+        working-directory: ${{ steps.seed.outputs.dir }}
         run: |
           if [ -z "$(find rel/appups -name '*.appup' 2>/dev/null)" ]; then
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -123,11 +142,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: generated-appups
-          path: rel/appups/
+          path: ${{ steps.seed.outputs.dir }}/rel/appups/
           retention-days: 14
 
       - name: Write the appup(s) to the job summary
         if: steps.collect.outputs.found == 'true'
+        working-directory: ${{ steps.seed.outputs.dir }}
         run: |
           {
             echo "### Jellyfish generated these appups for ${{ inputs.library }} ${{ inputs.from_version }} -> ${{ inputs.to_version }}"

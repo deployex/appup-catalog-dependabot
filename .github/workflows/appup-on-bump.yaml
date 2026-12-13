@@ -11,6 +11,12 @@ name: Generate and verify appup for Dependabot bump
 # No signing, no model review of what the appup does, no publishing - see
 # deployex/deployex#450 ("Verdicts inside the recipe" and "Recipe catalog: storage and
 # distribution") for where this fits in the larger design.
+#
+# Every tracked library lives in its own standalone project under
+# packages/<library>/, with its own mix.exs/mix.lock and no shared dependency
+# state with any other tracked library - so a Dependabot PR here always touches
+# exactly one of them. Both jobs start by working out which one, via
+# scripts/which_package_changed.sh, then build/verify only inside that directory.
 
 on:
   pull_request:
@@ -32,6 +38,20 @@ jobs:
     if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout (full history, to find which package changed)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine which package this PR bumps
+        id: pkg
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "dir=$(scripts/which_package_changed.sh "$BASE_SHA" "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
       - name: Checkout base (old version)
         uses: actions/checkout@v7
         with:
@@ -45,6 +65,7 @@ jobs:
           elixir-version: 1.20.5
 
       - name: Build and release the old version, to seed the previous release
+        working-directory: ${{ steps.pkg.outputs.dir }}
         run: mix do deps.get + release --overwrite
 
       - name: Checkout head (new version), keeping the seeded build
@@ -55,10 +76,12 @@ jobs:
           persist-credentials: false
 
       - name: Build and release the new version - Jellyfish diffs against the seed
+        working-directory: ${{ steps.pkg.outputs.dir }}
         run: mix do deps.get + release --overwrite
 
       - name: Collect whatever appups were generated
         id: collect
+        working-directory: ${{ steps.pkg.outputs.dir }}
         run: |
           if [ -z "$(find rel/appups -name '*.appup' 2>/dev/null)" ]; then
             echo "found=false" >> "$GITHUB_OUTPUT"
@@ -71,11 +94,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: generated-appups
-          path: rel/appups/
+          path: ${{ steps.pkg.outputs.dir }}/rel/appups/
           retention-days: 14
 
       - name: Comment the generated appup(s) on the PR
         if: steps.collect.outputs.found == 'true'
+        working-directory: ${{ steps.pkg.outputs.dir }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -117,6 +141,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Determine which package this PR bumps
+        id: pkg
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "dir=$(scripts/which_package_changed.sh "$BASE_SHA" "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
@@ -128,3 +159,4 @@ jobs:
         with:
           old-ref: ${{ github.event.pull_request.base.sha }}
           release-name: appup_catalog_dependabot
+          working-directory: ${{ steps.pkg.outputs.dir }}
