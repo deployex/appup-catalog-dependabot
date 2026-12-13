@@ -29,6 +29,8 @@ partial"). Nothing here is wired to that yet.
 
 ## How it works
 
+![Generate and verify appup for Dependabot bump](docs/appup-on-bump.svg)
+
 1. `.github/dependabot.yml` watches the `mix` ecosystem weekly and opens one PR per
    library that has a newer version.
 2. `.github/workflows/appup-on-bump.yaml` triggers on a Dependabot PR and runs two
