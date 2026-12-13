@@ -79,48 +79,31 @@ jobs:
         working-directory: ${{ steps.pkg.outputs.dir }}
         run: mix do deps.get + release --overwrite
 
-      - name: Collect whatever appups were generated
+      - name: Collect and upload whatever appups were generated
         id: collect
-        working-directory: ${{ steps.pkg.outputs.dir }}
-        run: |
-          if [ -z "$(find rel/appups -name '*.appup' 2>/dev/null)" ]; then
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload generated appups as a build artifact
-        if: steps.collect.outputs.found == 'true'
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/collect-and-upload-appups
         with:
-          name: generated-appups
-          path: ${{ steps.pkg.outputs.dir }}/rel/appups/
-          retention-days: 14
+          dir: ${{ steps.pkg.outputs.dir }}
+          artifact-name: generated-appups
+
+      - name: Render the generated appup(s) as markdown
+        if: steps.collect.outputs.found == 'true'
+        id: render
+        uses: ./.github/actions/render-appups-markdown
+        with:
+          dir: ${{ steps.pkg.outputs.dir }}
+          heading: "### Jellyfish generated these appups for this bump"
+          note: |
+            Not signed, not reviewed for whether the upgrade is semantically
+            safe, not published anywhere - see the `verify-hot-upgrade` job for
+            whether this appup actually applies against a live node, and the
+            `generated-appups` build artifact for the full files.
 
       - name: Comment the generated appup(s) on the PR
         if: steps.collect.outputs.found == 'true'
-        working-directory: ${{ steps.pkg.outputs.dir }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          {
-            echo "### Jellyfish generated these appups for this bump"
-            echo
-            echo "Not signed, not reviewed for whether the upgrade is semantically"
-            echo "safe, not published anywhere - see the \`verify-hot-upgrade\` job for"
-            echo "whether this appup actually applies against a live node, and the"
-            echo "\`generated-appups\` build artifact for the full files."
-            echo
-            find rel/appups -name '*.appup' -print0 | while IFS= read -r -d '' f; do
-              echo "<details><summary><code>$f</code></summary>"
-              echo
-              echo '```erlang'
-              cat "$f"
-              echo '```'
-              echo "</details>"
-            done
-          } > /tmp/comment.md
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/comment.md
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file "${{ steps.render.outputs.file }}"
 
       - name: Note when nothing was generated
         if: steps.collect.outputs.found == 'false'
