@@ -23,19 +23,26 @@ Signing and publishing, unlike semantic validation, are not blanket "never" - wh
 workflow ran decides that, and it is worth knowing upfront rather than assuming from one
 run what another one does:
 
-- `.github/workflows/appup-on-bump.yaml` (triggered by a Dependabot PR) and
-  `.github/workflows/manual-appup.yaml` (an on-demand `workflow_dispatch`, see below)
-  both only build, verify, and report - a PR comment or job summary plus a build
-  artifact, for a human to look at. Neither signs anything, uploads anywhere, or touches
-  a git tag. `manual-appup.yaml` additionally never touches real git history at all -
-  the two versions it builds exist only as throwaway commits inside the job's own
-  checkout, never pushed anywhere.
-- `.github/workflows/publish-recipes.yaml` (triggered by a push to `main`) is the only
-  one that actually publishes: it signs each real forward bump (Ed25519, `mix
-  jellyfish.sign`) and uploads it to S3, advances the `last-published` tag it uses to
-  track progress, and tags that individual bump `<app>-<from>-<to>` (e.g.
+- `.github/workflows/appup-on-bump.yaml` (triggered by a Dependabot PR) only builds,
+  verifies, and reports - a PR comment plus a build artifact, for a human to look at.
+  Never signs anything, uploads anywhere, or touches a git tag.
+- `.github/workflows/manual-appup.yaml` (an on-demand `workflow_dispatch`, see below)
+  does the same build-verify-report by default, with its `versions` chain never
+  touching real git history either way - the versions it builds exist only as
+  throwaway commits inside the job's own checkout, never pushed anywhere. Setting its
+  `publish` input turns that into a real publish too, on purpose: a client's node can
+  be sitting on any version, including one the automatic net-diff pipeline below never
+  captured on its own, and this is the on-demand path to sign and ship exactly the
+  transition it needs - not a backdoor around review, a deliberate escape hatch for a
+  case the fully automatic path cannot reach by construction.
+- `.github/workflows/publish-recipes.yaml` (triggered by a push to `main`) is the
+  only one that publishes automatically: it signs each real forward bump (Ed25519,
+  `mix jellyfish.sign`) and uploads it to S3, advances the `last-published` tag it
+  uses to track progress, and tags that individual bump `<app>-<from>-<to>` (e.g.
   `decimal-3.2.0-3.2.1`) - a separate, permanent marker per bump, independent of
-  `last-published`.
+  `last-published`. `manual-appup.yaml` with `publish=true` shares this exact
+  signing/upload/tag logic (`.github/actions/collect-and-tag-bumps`,
+  `.github/actions/sign-and-upload-to-s3`), not a second copy of it.
 
 This tests one narrow question in isolation: does the *mechanical* half of catalog
 bootstrapping work at all. The *trust* half - verified recipes, blocked verdicts,
@@ -72,12 +79,14 @@ partial"). Nothing here is wired to that yet.
      went through against a live node.
 
 To test a specific library/version jump on demand - before it lands as a real
-Dependabot PR, or to re-run one that failed - trigger
-`.github/workflows/manual-appup.yaml` (`workflow_dispatch`) instead of waiting:
-`gh workflow run manual-appup.yaml -f library=<name> -f from_version=<x> -f
-to_version=<y>`. It runs the identical build-verify pipeline above, scoped to that one
-package, with no PR and no side effects - see "What this deliberately does not do"
-above for exactly what it does and does not touch.
+Dependabot PR, to re-run one that failed, or to walk through a chain of versions a
+library moved through in one day - trigger `.github/workflows/manual-appup.yaml`
+(`workflow_dispatch`) instead of waiting: `gh workflow run manual-appup.yaml -f
+library=<name> -f versions=<v1>,<v2>,...`. It splits the version list into consecutive
+hops and runs the identical build-verify pipeline above for each one independently,
+scoped to that one package, with no PR and - by default - no other side effects; see
+"What this deliberately does not do" above for exactly what it does and does not
+touch by default, and for its opt-in `publish` input.
 
 Verified locally before relying on CI to prove either job: pinning `gettext` at
 `1.0.0`, releasing, bumping to `1.0.2`, and releasing again produced a real appup

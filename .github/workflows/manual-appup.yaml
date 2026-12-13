@@ -21,6 +21,22 @@ name: Manually generate and verify an appup
 # package's own isolated directory. Hops do not depend on each other's
 # build; `fail-fast: false` so one failing hop does not hide the result of
 # the others.
+#
+# By default this only ever builds and verifies - mechanical proof, nothing
+# published, same as every automatic check here. Setting publish: true turns
+# each hop into a real publish too: sign (Ed25519) and upload to S3 exactly
+# the way publish-recipes.yaml does on a merge to main, via the same two
+# shared composite actions, plus the same per-bump git tag. This exists for
+# a transition the automatic net-diff pipeline never captured on its own -
+# a client sitting on some specific version mid-chain, needing exactly that
+# one hop's appup, not just the net one the catalog already published - not
+# as a backdoor around the normal Dependabot flow.
+#
+# TODO: before this is relied on for a real client-facing transition, this
+# needs its own semantic-risk gate, the same role a human (or
+# appup-dependency-review) plays for a Dependabot PR - the mechanical proof
+# below only shows the appup applies, never whether it is safe to apply.
+# Nothing here is wired to that yet.
 
 on:
   workflow_dispatch:
@@ -52,9 +68,16 @@ on:
           own build+verify hop.
         required: true
         type: string
+      publish:
+        description: >-
+          Also sign and upload each hop to S3 for real, and tag it - not
+          just build and verify. Leave unchecked for a dry run.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   MIX_ENV: prod
@@ -194,3 +217,30 @@ jobs:
         if: steps.collect.outputs.found == 'false'
         run: |
           echo "Jellyfish generated no appup for ${{ inputs.library }} ${{ matrix.hop.from }} -> ${{ matrix.hop.to }} (nothing it tracks actually changed)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect and tag real forward bumps
+        if: inputs.publish
+        id: collect_for_publish
+        uses: ./.github/actions/collect-and-tag-bumps
+        with:
+          dir: ${{ steps.seed.outputs.dir }}
+          pkg: ${{ inputs.library }}
+          base-sha: ${{ steps.seed.outputs.sha }}
+          gh-token: ${{ github.token }}
+
+      - name: Sign and upload to S3
+        if: inputs.publish && steps.collect_for_publish.outputs.found == 'true'
+        id: publish
+        uses: ./.github/actions/sign-and-upload-to-s3
+        with:
+          dir: ${{ steps.seed.outputs.dir }}
+          appup-signing-key: ${{ secrets.APPUP_SIGNING_KEY }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-default-region: ${{ vars.AWS_DEFAULT_REGION }}
+          aws-s3-bucket: ${{ vars.AWS_S3_BUCKET }}
+
+      - name: Note that signing/upload secrets are not configured yet
+        if: inputs.publish && steps.collect_for_publish.outputs.found == 'true' && steps.publish.outputs.configured == 'false'
+        run: |
+          echo "publish: true was set, but APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, or the AWS_DEFAULT_REGION / AWS_S3_BUCKET variables are not configured on this repository yet - nothing was signed or uploaded this run." >> "$GITHUB_STEP_SUMMARY"
