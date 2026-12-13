@@ -93,7 +93,7 @@ gap.
      `code_change/3`, a specific migration instruction, something a human (or
      you, reasoning about the library's own semantics) can actually write.
      Write a hand-authored appup override at
-     `rel/appup_overrides/<app>/<from>_to_<to>.appup`, replacing whatever
+     `packages/<library>/rel/appup_overrides/<app>/<from>_to_<to>.appup`, replacing whatever
      Jellyfish generated for that dependency, with the version transition
      (`from -> to`) stated plainly in the override PR's title and
      description. Open it as its own PR, say explicitly that it bypasses the
@@ -206,10 +206,10 @@ against the live upgraded node (via rpc)
        yes                                             no
         |                                              |
         v                                              v
-draft rel/appup_overrides/<app>/<from>_to_<to>.appup   classify as BLOCKED:
-open it as its own PR, say plainly: needs human        say so with the reason in the
-review, needs a manual release trigger once merged     Dependabot PR - don't approve,
-close the original Dependabot PR once the override     don't force an override into
-merges                                                  existing for a jump that can't
+draft packages/<library>/rel/appup_overrides/          classify as BLOCKED:
+  <app>/<from>_to_<to>.appup, open it as its own PR,    say so with the reason in the
+  say plainly: needs human review, needs a manual       Dependabot PR - don't approve,
+  release trigger once merged. Close the original       don't force an override into
+  Dependabot PR once the override merges                existing for a jump that can't
                                                          have one
 ```

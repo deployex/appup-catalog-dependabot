@@ -1,5 +1,11 @@
 name: AppupCatalogDependabot CI
 
+# Each packages/<library>/ project is standalone - no app code, no tests, nothing
+# for Credo or mix_audit to usefully analyze (and mix_audit flagging the very
+# libraries this repo pins old on purpose would just be permanent, expected
+# noise). This only confirms each one still resolves and compiles cleanly, and
+# is formatted, across both supported OTP/Elixir combinations.
+
 on:
   pull_request:
     branches: [main]
@@ -7,80 +13,60 @@ on:
     branches: [main]
 
 env:
-  MIX_ENV: test
-  SHELL: /usr/bin/bash
+  MIX_ENV: prod
 
 jobs:
-  test:
-    name: Test (OTP ${{ matrix.otp }} / Elixir ${{ matrix.elixir }})
+  compile:
+    name: Compile ${{ matrix.package }} (OTP ${{ matrix.toolchain.otp }} / Elixir ${{ matrix.toolchain.elixir }})
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        include: &elixir_otp_versions
+        package:
+          - bandit
+          - broadway
+          - decimal
+          - ecto
+          - finch
+          - gettext
+          - hpax
+          - jason
+          - mint
+          - oban
+          - phoenix
+          - plug
+          - req
+          - telemetry_metrics
+          - websock
+        toolchain:
           - otp: 28
-            elixir: 1.19.7
+            elixir: "1.19.7"
           - otp: 29
-            elixir: 1.20.5
+            elixir: "1.20.5"
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
-          otp-version: ${{ matrix.otp }}
-          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.toolchain.otp }}
+          elixir-version: ${{ matrix.toolchain.elixir }}
 
       - name: Cache
         uses: actions/cache@v6
         with:
           path: |
-            _build
-            deps
+            packages/${{ matrix.package }}/_build
+            packages/${{ matrix.package }}/deps
           key: |
-            appup-catalog-dependabot-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
           restore-keys: |
-            appup-catalog-dependabot-${{ matrix.otp }}-${{ matrix.elixir }}-
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-
 
-      - name: Install Elixir dependencies
+      - name: Install Elixir dependencies and compile
+        working-directory: packages/${{ matrix.package }}
         run: mix do deps.get + compile --warnings-as-errors
-
-      - name: Run tests
-        run: mix test
-
-  analysis:
-    name: Static Analysis (OTP ${{ matrix.otp }} / Elixir ${{ matrix.elixir }})
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        include: *elixir_otp_versions
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          otp-version: ${{ matrix.otp }}
-          elixir-version: ${{ matrix.elixir }}
-
-      - name: Cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            _build
-            deps
-          key: |
-            appup-catalog-dependabot-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
-          restore-keys: |
-            appup-catalog-dependabot-${{ matrix.otp }}-${{ matrix.elixir }}-
-
-      - name: Install Elixir dependencies
-        run: mix do deps.get + compile --warnings-as-errors
-
-      - name: Mix Audit
-        run: mix deps.audit
-
-      - name: Credo
-        run: mix credo --strict
 
       - name: Formatted
+        working-directory: packages/${{ matrix.package }}
         run: mix format --check-formatted
