@@ -1,0 +1,95 @@
+name: Collect and tag real forward bumps
+description: >-
+  Diffs one package's mix.lock between a base commit and HEAD, collects only
+  the appups for dependencies that actually moved forward into
+  /tmp/to-publish/<pkg>/<name>/, and tags each one <name>-<old>-<new>.
+  Shared by every workflow that can actually publish (publish-recipes.yaml,
+  and manual-appup.yaml's opt-in publish path) so this logic - and its
+  already-once-wrong auth handling - exists in exactly one place.
+
+inputs:
+  dir:
+    description: The package directory (e.g. packages/decimal) whose mix.lock and rel/appups to use.
+    required: true
+  pkg:
+    description: Name to collect under (/tmp/to-publish/<pkg>/...) and to use in the job summary.
+    required: true
+  base-sha:
+    description: Commit to diff this package's mix.lock against (the old version).
+    required: true
+  gh-token:
+    description: Token for the tag push - needs contents:write on this repo.
+    required: true
+
+outputs:
+  found:
+    description: "'true' if at least one real forward bump was collected, 'false' otherwise."
+    value: ${{ steps.collect.outputs.found }}
+
+runs:
+  using: composite
+  steps:
+    - name: Re-diff this package's mix.lock to know which appups are real forward bumps
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        BASE_SHA: ${{ inputs.base-sha }}
+      run: |
+        git show "$BASE_SHA:$DIR/mix.lock" > /tmp/old_mix.lock
+        git show "HEAD:$DIR/mix.lock" > /tmp/new_mix.lock
+        elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null > /tmp/lock_diff.txt
+
+    - name: Collect only the appups for actual forward bumps
+      id: collect
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        PKG: ${{ inputs.pkg }}
+      run: |
+        mkdir -p /tmp/to-publish
+        found=false
+        while read -r kind name rest; do
+          [ "$kind" = "BUMP" ] || continue
+          if [ -d "$DIR/rel/appups/$name" ]; then
+            mkdir -p "/tmp/to-publish/$PKG/$name"
+            cp -r "$DIR/rel/appups/$name"/. "/tmp/to-publish/$PKG/$name/"
+            found=true
+          fi
+        done < /tmp/lock_diff.txt
+        echo "found=$found" >> "$GITHUB_OUTPUT"
+
+    # One tag per published bump, <app>-<from>-<to> (e.g. decimal-3.2.0-3.2.1),
+    # separate from last-published - a durable, human-browsable marker of
+    # exactly which version transition this ref points at. Unlike
+    # last-published, each of these is a brand-new tag name almost every
+    # time, so a plain push is enough - no force, no compare-and-swap
+    # needed. The one real exception is a re-run after a prior partial
+    # failure republishing the same bump: checking existence first makes
+    # that idempotent instead of a confusing push error.
+    - name: Tag each published bump
+      if: steps.collect.outputs.found == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.gh-token }}
+        PKG: ${{ inputs.pkg }}
+      run: |
+        while read -r kind name old_version new_version; do
+          [ "$kind" = "BUMP" ] || continue
+          [ -d "/tmp/to-publish/$PKG/$name" ] || continue
+          tag="${name}-${old_version}-${new_version}"
+          # Both this existence check and the push below need the same auth
+          # header - actions/checkout runs with persist-credentials: false,
+          # so there is no ambient credential for an unauthenticated git
+          # command to fall back to against this private repo. Without it,
+          # ls-remote fails outright (not "tag not found", a genuine auth
+          # error), the check silently treats that as "doesn't exist", and
+          # the push below is left to report the real "already exists" -
+          # confirmed the hard way on this exact tag once already.
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if git -c http.extraheader="$auth_header" ls-remote --exit-code --tags "https://github.com/${{ github.repository }}" "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag already exists - this exact bump was published before, nothing new to record."
+            continue
+          fi
+          git -c http.extraheader="$auth_header" \
+            push "https://github.com/${{ github.repository }}" "HEAD:refs/tags/$tag"
+        done < /tmp/lock_diff.txt
