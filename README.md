@@ -12,15 +12,30 @@ risk of one library's version requirements ever conflicting with another's.
 
 ## What this deliberately does *not* do
 
-- No signing - nothing here produces a trusted artifact.
-- No semantic validation - no authored fixture-app test, no model review of whether the
-  generated appup is actually *safe*. What is checked is narrower and purely mechanical:
-  that the generated appup actually *applies* - boots the old release for real, drives it
-  through `release_handler` (unpack, relup, install, make_permanent), and confirms the
-  node ends up on the new version without restarting. A mechanically functional appup can
-  still be a semantically wrong one.
-- No publishing - nothing gets uploaded anywhere. Generated appups are posted as a PR
-  comment and a build artifact, for a human to look at, and nothing else.
+- No semantic validation, anywhere, ever - no authored fixture-app test, no model review
+  of whether a generated appup is actually *safe*. What every workflow here checks is
+  narrower and purely mechanical: that the generated appup actually *applies* - boots the
+  old release for real, drives it through `release_handler` (unpack, relup, install,
+  make_permanent), and confirms the node ends up on the new version without restarting. A
+  mechanically functional appup can still be a semantically wrong one.
+
+Signing and publishing, unlike semantic validation, are not blanket "never" - which
+workflow ran decides that, and it is worth knowing upfront rather than assuming from one
+run what another one does:
+
+- `.github/workflows/appup-on-bump.yaml` (triggered by a Dependabot PR) and
+  `.github/workflows/manual-appup.yaml` (an on-demand `workflow_dispatch`, see below)
+  both only build, verify, and report - a PR comment or job summary plus a build
+  artifact, for a human to look at. Neither signs anything, uploads anywhere, or touches
+  a git tag. `manual-appup.yaml` additionally never touches real git history at all -
+  the two versions it builds exist only as throwaway commits inside the job's own
+  checkout, never pushed anywhere.
+- `.github/workflows/publish-recipes.yaml` (triggered by a push to `main`) is the only
+  one that actually publishes: it signs each real forward bump (Ed25519, `mix
+  jellyfish.sign`) and uploads it to S3, advances the `last-published` tag it uses to
+  track progress, and tags that individual bump `<app>-<from>-<to>` (e.g.
+  `decimal-3.2.0-3.2.1`) - a separate, permanent marker per bump, independent of
+  `last-published`.
 
 This tests one narrow question in isolation: does the *mechanical* half of catalog
 bootstrapping work at all. The *trust* half - verified recipes, blocked verdicts,
@@ -56,6 +71,14 @@ partial"). Nothing here is wired to that yet.
      or care whether the upgrade was semantically correct, only whether it actually
      went through against a live node.
 
+To test a specific library/version jump on demand - before it lands as a real
+Dependabot PR, or to re-run one that failed - trigger
+`.github/workflows/manual-appup.yaml` (`workflow_dispatch`) instead of waiting:
+`gh workflow run manual-appup.yaml -f library=<name> -f from_version=<x> -f
+to_version=<y>`. It runs the identical build-verify pipeline above, scoped to that one
+package, with no PR and no side effects - see "What this deliberately does not do"
+above for exactly what it does and does not touch.
+
 Verified locally before relying on CI to prove either job: pinning `gettext` at
 `1.0.0`, releasing, bumping to `1.0.2`, and releasing again produced a real appup
 (`rel/appups/gettext/1.0.0_to_1.0.2.appup`), confirming the seed-then-rebuild mechanism
@@ -84,5 +107,8 @@ only ever proposes a bump for something listed directly in a `mix.exs` it watche
 so each gets its own package here specifically so its own version bumps are exercised
 too, not just whatever its parent's requirement happens to resolve to.
 
-`mix/shared.exs` holds everything these 15 `mix.exs` files would otherwise duplicate;
-each one only supplies its own tracked dependency.
+Each `packages/<library>/mix.exs` is fully self-contained - deliberately not sharing a
+helper file the way they once did, since Dependabot's own Hex updater only fetches
+files inside the one `directory:` it is scanning, and errors out the moment a `mix.exs`
+tries to reach outside it, even via a relative path a plain `mix compile` resolves
+without issue.
