@@ -24,11 +24,26 @@ name: Publish recipe appups on merge to main
 # direction, and whether to allow it at all is a decision for a human to
 # make directly, not something this pipeline should decide on its own.
 #
-# This stops at "here is the appup Jellyfish generated." Signing it and
-# uploading it to an actual recipe catalog needs a signing key and a catalog
-# repository that do not exist yet (see deployex/deployex#450). Until they
-# do, the result is only a build artifact and a job summary - there is
-# nothing here to point at a real catalog, so nothing here pretends to.
+# Once an appup is built, it is signed (mix jellyfish.sign, an Ed25519
+# signature over the exact bytes) and uploaded to S3, under
+# appup-catalog-dependabot/<app>/<from>_to_<to>.appup(.sig) - deliberately
+# its own prefix, separate from appup-recipes/, which already holds a real
+# signed recipe from a different, unrelated effort this should never touch.
+#
+# Signing and uploading need their own secrets on THIS repository -
+# APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, plus the
+# AWS_S3_BUCKET variable - none of which exist here yet, and none of which
+# should be copied from deployex/deployex's own secrets of the same shape:
+# that repo's AWS keys and RELEASE_SIGNING_KEY sign and store real
+# production release artifacts, and this repo's CI builds and compiles
+# whatever Dependabot just bumped - arbitrary third-party dependency code,
+# by design, every day. Sharing a key or credential across that boundary
+# would mean a bug or a compromised dependency here could reach the same
+# key that signs real deployex releases. Until a dedicated signing key and
+# AWS credential are provisioned here, signing and uploading are skipped
+# with a note in the job summary explaining why - everything up to that
+# point (build, verify, collect) still runs and still advances the
+# last-published tag.
 
 on:
   push:
@@ -139,7 +154,39 @@ jobs:
           done < /tmp/lock_diff.txt
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the appups a signed catalog would distribute
+      - name: Check whether signing and upload secrets are configured
+        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+        id: creds
+        env:
+          APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+        run: |
+          if [ -n "$APPUP_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ] && \
+             [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_S3_BUCKET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The private key only ever exists as a file for the few seconds this
+      # step runs, in the runner's own temp directory, never logged, and
+      # removed (via trap, so it is cleaned up even if signing fails
+      # partway through) before the step ends.
+      - name: Sign the collected appups
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          APPUP_SIGNING_KEY: ${{ secrets.APPUP_SIGNING_KEY }}
+        run: |
+          key_file=$(mktemp)
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s' "$APPUP_SIGNING_KEY" > "$key_file"
+          for appup in /tmp/to-publish/*/*.appup; do
+            mix jellyfish.sign "$appup" --key "$key_file"
+          done
+
+      - name: Upload the signed appups as a build artifact too
         if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -147,15 +194,38 @@ jobs:
           path: /tmp/to-publish/
           retention-days: 90
 
-      - name: Note what signing and uploading still needs
-        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true'
+      - name: Upload signed appups to S3
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: sa-east-1
+          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+        run: |
+          for file in /tmp/to-publish/*/*.appup /tmp/to-publish/*/*.appup.sig; do
+            [ -f "$file" ] || continue
+            app=$(basename "$(dirname "$file")")
+            name=$(basename "$file")
+            aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
+          done
+          {
+            echo "### Published to S3"
+            echo "Uploaded under \`appup-catalog-dependabot/\` in \`$AWS_S3_BUCKET\` -"
+            echo "not the \`appup-recipes/\` prefix, which holds a separate catalog's"
+            echo "own test data."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Note that signing/upload secrets are not configured yet
+        if: steps.base.outputs.bootstrap == 'false' && steps.collect.outputs.found == 'true' && steps.creds.outputs.configured == 'false'
         run: |
           {
-            echo "### Ready to sign and publish"
-            echo "The \`published-appups\` artifact holds what a signed catalog"
-            echo "(deployex/deployex#450) would distribute. Nothing here signs or"
-            echo "uploads it yet - that needs a signing key and a catalog repository"
-            echo "that do not exist in this repository."
+            echo "### Ready to sign and publish, but secrets are not set up yet"
+            echo "The \`published-appups\` artifact holds what a signed catalog would"
+            echo "distribute. Nothing was signed or uploaded this run - \`APPUP_SIGNING_KEY\`,"
+            echo "\`AWS_ACCESS_KEY_ID\`, \`AWS_SECRET_ACCESS_KEY\`, or the \`AWS_S3_BUCKET\`"
+            echo "variable are not configured on this repository yet. See this workflow's"
+            echo "own header comment for why these are deliberately not copied from"
+            echo "deployex/deployex's secrets of the same shape."
           } >> "$GITHUB_STEP_SUMMARY"
 
       # No `if:` here on purpose: GitHub Actions' default condition is
