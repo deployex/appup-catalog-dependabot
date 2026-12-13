@@ -50,6 +50,15 @@ defmodule AppupCatalogDependabot.MixProject do
       {:bandit, "== 1.13.0"},
       {:telemetry_metrics, "== 1.2.0"},
       {:gettext, "== 1.0.0"},
+      # These four are transitive dependencies of the libraries above (hpax/mint come
+      # in via bandit/finch, decimal via ecto, websock via bandit) - Dependabot never
+      # proposes a bump for a dependency that isn't listed directly in mix.exs, even
+      # with `allow: dependency-type: indirect` set, so they're pinned here explicitly
+      # too, a version behind, the same way as the rest.
+      {:decimal, "== 3.2.0"},
+      {:hpax, "== 1.1.0"},
+      {:mint, "== 1.11.0"},
+      {:websock, "== 0.5.3"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false}
     ]
