@@ -1,10 +1,16 @@
-name: Generate appup for Dependabot bump
+name: Generate and verify appup for Dependabot bump
 
-# Mechanical test only: proves Jellyfish can generate a real appup for a real library
-# version bump, triggered by Dependabot. No signing, no validation (no authored test,
-# no model review), no publishing - see deployex/deployex#450 ("Verdicts inside the
-# recipe" and "Recipe catalog: storage and distribution") for where this fits in the
-# larger design, and what still has to be added before any of this is trustworthy.
+# Two independent checks on every Dependabot bump PR, both gated to actor ==
+# dependabot[bot]:
+#   - generate-appup: mechanical only, posts whatever Jellyfish generated as a PR
+#     comment for a human to read.
+#   - verify-hot-upgrade: actually boots the old release and applies the generated
+#     appup through release_handler against that live node (unpack, synthesize the
+#     relup, check_install_release, install_release, make_permanent), so this checks
+#     the appup is functional, not just that a file got generated.
+# No signing, no model review of what the appup does, no publishing - see
+# deployex/deployex#450 ("Verdicts inside the recipe" and "Recipe catalog: storage and
+# distribution") for where this fits in the larger design.
 
 on:
   pull_request:
@@ -76,9 +82,10 @@ jobs:
           {
             echo "### Jellyfish generated these appups for this bump"
             echo
-            echo "Mechanical only - not signed, not validated against anything, not"
-            echo "published anywhere. See the \`generated-appups\` build artifact for"
-            echo "the full files."
+            echo "Not signed, not reviewed for whether the upgrade is semantically"
+            echo "safe, not published anywhere - see the \`verify-hot-upgrade\` job for"
+            echo "whether this appup actually applies against a live node, and the"
+            echo "\`generated-appups\` build artifact for the full files."
             echo
             for f in $(find rel/appups -name '*.appup'); do
               echo "<details><summary><code>$f</code></summary>"
@@ -98,3 +105,26 @@ jobs:
         run: |
           gh pr comment "${{ github.event.pull_request.number }}" \
             --body "Jellyfish generated no appup for this bump (no prior release version found, or nothing it tracks actually changed)."
+
+  verify-hot-upgrade:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Boot the old release and apply the generated appup for real
+        uses: deployex/relup-guard-elixir@v1
+        with:
+          old-ref: ${{ github.event.pull_request.base.sha }}
+          release-name: appup_catalog_dependabot

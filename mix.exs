@@ -17,9 +17,12 @@ defmodule AppupCatalogDependabot.MixProject do
   end
 
   # Run "mix help compile.app" to learn about applications.
+  #
+  # :sasl is required for release_handler, which relup-guard-elixir drives to actually
+  # perform a hot upgrade against a running node, not just generate an appup file.
   def application do
     [
-      extra_applications: [:logger]
+      extra_applications: [:logger, :sasl]
     ]
   end
 
