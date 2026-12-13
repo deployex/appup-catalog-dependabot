@@ -46,7 +46,7 @@ defmodule AppupCatalogDependabot.MixProject do
       {:jason, "== 1.4.5"},
       {:finch, "== 0.23.0"},
       {:req, "== 0.7.2"},
-      {:plug, "== 1.19.5"},
+      {:plug, "== 1.20.5"},
       {:bandit, "== 1.13.0"},
       {:telemetry_metrics, "== 1.2.0"},
       {:gettext, "== 1.0.0"},
