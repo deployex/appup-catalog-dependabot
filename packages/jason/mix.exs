@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Jason.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:jason, "== 1.4.4"}
+      {:jason, "== 1.4.5"}
     ]
   end
 end
