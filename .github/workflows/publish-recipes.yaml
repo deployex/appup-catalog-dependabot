@@ -1,5 +1,15 @@
 name: Publish recipe appups on merge to main
 
+# run-name is fixed once at trigger time from the push event alone - it
+# can't see detect's output, so it can't name which packages actually
+# bumped (GitHub's own default title already shows the commit subject,
+# e.g. "Bump ecto from 3.14.1 to 3.15.0 (#33)", which is more specific
+# than this for the common case but says nothing about which workflow
+# produced it in a run list mixing several together). Trading that
+# specificity for an unambiguous label, since this is the one workflow
+# that actually signs and uploads for real, every time it runs.
+run-name: "Publish (push to main)"
+
 # Runs after a merge lands on main (or any push to it) and finds, in every
 # packages/<library>/ project, every dependency whose pinned version actually
 # changed since the last commit this job successfully processed - then builds
