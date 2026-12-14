@@ -2,9 +2,13 @@ name: Manually generate and verify an appup
 
 # Every workflow_dispatch run otherwise shows the exact same generic title
 # in the Actions run list - no way to tell which library, versions, or
-# whether it actually published, without opening each one.
+# whether it actually published, without opening each one. "test" rather
+# than nothing when publish is false, so a glance at a mixed run list
+# never has to guess whether the absence of a word means dry-run or means
+# this workflow doesn't label itself at all.
 run-name: >-
-  ${{ inputs.library }} ${{ inputs.versions }}${{ inputs.publish && ' (publish)' || '' }}
+  Manual trigger: ${{ inputs.library }} ${{ inputs.versions }}
+  (${{ inputs.publish && 'publish' || 'test' }})
 
 # Lets an operator force the whole generate + verify pipeline for an
 # arbitrary library and an ordered chain of versions, without waiting for
