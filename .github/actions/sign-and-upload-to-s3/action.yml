@@ -85,15 +85,19 @@ runs:
         AWS_DEFAULT_REGION: ${{ inputs.aws-default-region }}
         AWS_S3_BUCKET: ${{ inputs.aws-s3-bucket }}
       run: |
-        for file in /tmp/to-publish/*/*.appup /tmp/to-publish/*/*.appup.sig; do
-          [ -f "$file" ] || continue
-          app=$(basename "$(dirname "$file")")
-          name=$(basename "$file")
-          aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
-        done
         {
           echo "### Published to S3"
           echo "Uploaded under \`appup-catalog-dependabot/\` in \`$AWS_S3_BUCKET\` -"
           echo "not the \`appup-recipes/\` prefix, which holds a separate catalog's"
           echo "own test data."
+          echo
         } >> "$GITHUB_STEP_SUMMARY"
+        for appup in /tmp/to-publish/*/*.appup; do
+          [ -f "$appup" ] || continue
+          app=$(basename "$(dirname "$appup")")
+          name=$(basename "$appup")
+          transition="${name%.appup}"
+          aws s3 cp "$appup" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
+          aws s3 cp "$appup.sig" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name.sig"
+          echo "- \`$app\` \`${transition/_to_/ -> }\`" >> "$GITHUB_STEP_SUMMARY"
+        done
