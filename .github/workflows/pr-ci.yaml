@@ -12,6 +12,12 @@ name: AppupCatalogDependabot CI
 # first - the merged tree is always exactly what pull_request already
 # checked. Re-running the same matrix again on push would just duplicate
 # that, not catch anything new.
+#
+# Also scoped to only the packages a PR actually touches, not the full
+# tracked list every time: a Dependabot PR always touches exactly one, and
+# even a PR that adds several at once (or changes shared tooling and
+# touches none) only needs checking against what it actually changed -
+# the other packages' compile status can't have changed alongside it.
 
 on:
   pull_request:
@@ -21,57 +27,49 @@ env:
   MIX_ENV: prod
 
 jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.diff.outputs.packages }}
+      has_packages: ${{ steps.diff.outputs.has_packages }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Find which packages this PR actually touches
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- 'packages/*/mix.exs' 'packages/*/mix.lock' |
+            sed -E 's#^packages/([^/]+)/.*#\1#' | sort -u)
+          packages_json=$(printf '%s\n' "$changed" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "packages=$packages_json" >> "$GITHUB_OUTPUT"
+          if [ "$(echo "$packages_json" | jq 'length')" -gt 0 ]; then
+            echo "has_packages=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_packages=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### Packages this PR touches"
+            if [ "$(echo "$packages_json" | jq 'length')" -gt 0 ]; then
+              echo "$packages_json" | jq -r '.[] | "- `\(.)`"'
+            else
+              echo "None - nothing under packages/*/mix.exs or packages/*/mix.lock changed, so there is nothing for this workflow to compile-check."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   compile:
+    needs: detect
+    if: needs.detect.outputs.has_packages == 'true'
     name: Compile ${{ matrix.package }} (OTP ${{ matrix.toolchain.otp }} / Elixir ${{ matrix.toolchain.elixir }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        package:
-          - bandit
-          - briefly
-          - broadway
-          - configparser_ex
-          - db_connection
-          - decimal
-          - ecto
-          - ecto_sql
-          - erlexec
-          - ex_acme
-          - ex_aws
-          - ex_aws_s3
-          - finch
-          - gettext
-          - goth
-          - hpax
-          - idna
-          - jason
-          - jose
-          - mime
-          - mint
-          - nimble_options
-          - nimble_pool
-          - oban
-          - observer_web
-          - phoenix
-          - phoenix_html
-          - phoenix_live_view
-          - phoenix_pubsub
-          - phoenix_template
-          - plug
-          - plug_crypto
-          - postgrex
-          - req
-          - swoosh
-          - telemetry
-          - telemetry_metrics
-          - telemetry_metrics_prometheus_core
-          - telemetry_poller
-          - websock
-          - websock_adapter
-          - x509
-          - yamerl
-          - yaml_elixir
+        package: ${{ fromJson(needs.detect.outputs.packages) }}
         toolchain:
           - otp: 28
             elixir: "1.19.7"
