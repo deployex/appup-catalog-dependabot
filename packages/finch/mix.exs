@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Finch.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:finch, "== 0.23.0"}
+      {:finch, "== 0.25.0"}
     ]
   end
 end
