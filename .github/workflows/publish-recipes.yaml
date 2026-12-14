@@ -219,7 +219,6 @@ jobs:
         uses: ./.github/actions/collect-and-tag-bumps
         with:
           dir: packages/${{ matrix.package }}
-          pkg: ${{ matrix.package }}
           base-sha: ${{ needs.detect.outputs.base_sha }}
           gh-token: ${{ github.token }}
 

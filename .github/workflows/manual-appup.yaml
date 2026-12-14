@@ -224,7 +224,6 @@ jobs:
         uses: ./.github/actions/collect-and-tag-bumps
         with:
           dir: ${{ steps.seed.outputs.dir }}
-          pkg: ${{ inputs.library }}
           base-sha: ${{ steps.seed.outputs.sha }}
           gh-token: ${{ github.token }}
 
