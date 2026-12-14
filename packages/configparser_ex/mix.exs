@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.ConfigparserEx.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:configparser_ex, "== 4.0.0"}
+      {:configparser_ex, "== 5.0.1"}
     ]
   end
 end
