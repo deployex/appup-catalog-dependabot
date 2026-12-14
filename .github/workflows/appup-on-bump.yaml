@@ -12,6 +12,19 @@ name: Generate and verify appup for Dependabot bump
 # deployex/deployex#450 ("Verdicts inside the recipe" and "Recipe catalog: storage and
 # distribution") for where this fits in the larger design.
 #
+# auto-approve then approves and queues auto-merge, but only for a patch or minor
+# bump that both checks above already passed - never a major one, which gets no
+# more than the same two mechanical checks everything else gets and still needs a
+# human to actually look at it (mechanically functional is not the same claim as
+# semantically safe - see .claude/skills/appup-dependency-review for why). It uses
+# a GitHub App's installation token, not the default GITHUB_TOKEN, for two
+# concrete reasons: GitHub flatly disallows approving a pull request with the
+# token of the same workflow run that pull request triggered, and separately, a
+# push made with GITHUB_TOKEN doesn't retrigger other workflows - the auto-merge
+# this enables pushes straight to main, and publish-recipes.yaml (push-triggered)
+# needs that push to actually fire normally, not get silently swallowed by
+# GitHub's own loop-prevention.
+#
 # Every tracked library lives in its own standalone project under
 # packages/<library>/, with its own mix.exs/mix.lock and no shared dependency
 # state with any other tracked library - so a Dependabot PR here always touches
@@ -143,3 +156,43 @@ jobs:
           old-ref: ${{ github.event.pull_request.base.sha }}
           release-name: appup_catalog_dependabot
           working-directory: ${{ steps.pkg.outputs.dir }}
+
+  check-update-type:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    outputs:
+      update-type: ${{ steps.metadata.outputs.update-type }}
+    steps:
+      - name: Read this PR's semver update type from Dependabot's own metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+
+  auto-approve:
+    needs: [generate-appup, verify-hot-upgrade, check-update-type]
+    if: |
+      github.actor == 'dependabot[bot]' &&
+      needs.check-update-type.outputs.update-type != 'version-update:semver-major'
+    runs-on: ubuntu-24.04
+    steps:
+      # Not GITHUB_TOKEN: GitHub refuses a review approval made with the token
+      # of the same workflow run the target pull request triggered, no matter
+      # what permissions are granted - this needs a genuinely separate
+      # identity. auto-pilot-for-appup is installed on this repo only, with
+      # just contents:write and pull-requests:write.
+      - name: Mint a short-lived token for auto-pilot-for-appup
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.APPROVE_BOT_APP_ID }}
+          private-key: ${{ secrets.APPROVE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: appup-catalog-dependabot
+
+      - name: Approve and queue auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr review "$PR_URL" --approve \
+            --body "Mechanically verified: generate-appup produced an appup and verify-hot-upgrade applied it against a real booted node with zero structural differences from a fresh boot. This is a ${{ needs.check-update-type.outputs.update-type }} bump - auto-approved on that basis alone, same as any patch/minor would be. That proves the upgrade is mechanically functional, not that it's semantically safe (see .claude/skills/appup-dependency-review); a major bump never reaches this job at all and still needs a human."
+          gh pr merge "$PR_URL" --auto --squash
