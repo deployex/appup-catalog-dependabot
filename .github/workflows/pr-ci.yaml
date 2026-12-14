@@ -69,20 +69,23 @@ jobs:
   compile:
     needs: detect
     if: needs.detect.outputs.has_packages == 'true'
-    name: Compile ${{ matrix.package }}
+    name: Compile ${{ matrix.package }} (OTP ${{ matrix.toolchain.otp }} / Elixir ${{ matrix.toolchain.elixir }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         package: ${{ fromJson(needs.detect.outputs.packages) }}
+        toolchain:
+          - otp: 29
+            elixir: "1.20.5"
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
-          otp-version: 29
-          elixir-version: "1.20.5"
+          otp-version: ${{ matrix.toolchain.otp }}
+          elixir-version: ${{ matrix.toolchain.elixir }}
 
       - name: Cache
         uses: actions/cache@v6
@@ -91,9 +94,9 @@ jobs:
             packages/${{ matrix.package }}/_build
             packages/${{ matrix.package }}/deps
           key: |
-            appup-catalog-dependabot-${{ matrix.package }}-otp29-elixir1.20.5-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
           restore-keys: |
-            appup-catalog-dependabot-${{ matrix.package }}-otp29-elixir1.20.5-
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-
 
       - name: Install Elixir dependencies and compile
         working-directory: packages/${{ matrix.package }}
