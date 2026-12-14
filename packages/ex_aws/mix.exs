@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.ExAws.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:ex_aws, "== 2.5.9"}
+      {:ex_aws, "== 2.8.3"}
     ]
   end
 end
