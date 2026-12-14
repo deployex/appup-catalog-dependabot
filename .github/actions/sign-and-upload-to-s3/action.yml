@@ -1,12 +1,14 @@
 name: Sign and upload collected appups to S3
 description: >-
   Checks whether signing/upload secrets are configured, and if so, signs
-  every appup already collected under /tmp/to-publish/<pkg>/ (Ed25519, mix
+  every appup already collected under /tmp/to-publish/<app>/ (Ed25519, mix
   jellyfish.sign) and uploads each one plus its signature to S3 at
-  appup-catalog-dependabot/<pkg>/<app>/<name>. Shared by every workflow that
-  can actually publish (publish-recipes.yaml, and manual-appup.yaml's opt-in
-  publish path) so this - including where the private key briefly touches
-  disk - exists in exactly one place.
+  appup-catalog-dependabot/<app>/<name> - matching
+  DeployexPro.RecipeProvider.fetch/3's own key shape ("#{app}/#{v1}_to_#{v2}.appup"),
+  which has no idea this catalog's own packages/<dir> layout even exists.
+  Shared by every workflow that can actually publish (publish-recipes.yaml,
+  and manual-appup.yaml's opt-in publish path) so this - including where the
+  private key briefly touches disk - exists in exactly one place.
 
 inputs:
   dir:
@@ -70,7 +72,7 @@ runs:
         key_file=$(mktemp)
         trap 'rm -f "$key_file"' EXIT
         printf '%s' "$APPUP_SIGNING_KEY" > "$key_file"
-        for appup in /tmp/to-publish/*/*/*.appup; do
+        for appup in /tmp/to-publish/*/*.appup; do
           mix jellyfish.sign "$appup" --key "$key_file"
         done
 
@@ -83,16 +85,19 @@ runs:
         AWS_DEFAULT_REGION: ${{ inputs.aws-default-region }}
         AWS_S3_BUCKET: ${{ inputs.aws-s3-bucket }}
       run: |
-        for file in /tmp/to-publish/*/*/*.appup /tmp/to-publish/*/*/*.appup.sig; do
-          [ -f "$file" ] || continue
-          app=$(basename "$(dirname "$file")")
-          pkg=$(basename "$(dirname "$(dirname "$file")")")
-          name=$(basename "$file")
-          aws s3 cp "$file" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$pkg/$app/$name"
-        done
         {
           echo "### Published to S3"
           echo "Uploaded under \`appup-catalog-dependabot/\` in \`$AWS_S3_BUCKET\` -"
           echo "not the \`appup-recipes/\` prefix, which holds a separate catalog's"
           echo "own test data."
+          echo
         } >> "$GITHUB_STEP_SUMMARY"
+        for appup in /tmp/to-publish/*/*.appup; do
+          [ -f "$appup" ] || continue
+          app=$(basename "$(dirname "$appup")")
+          name=$(basename "$appup")
+          transition="${name%.appup}"
+          aws s3 cp "$appup" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
+          aws s3 cp "$appup.sig" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name.sig"
+          echo "- \`$app\` \`${transition/_to_/ -> }\`" >> "$GITHUB_STEP_SUMMARY"
+        done
