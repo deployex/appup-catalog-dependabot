@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Hpax.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:hpax, "== 1.1.0"}
+      {:hpax, "== 1.1.1"}
     ]
   end
 end
