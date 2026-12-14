@@ -4,7 +4,12 @@ name: AppupCatalogDependabot CI
 # for Credo or mix_audit to usefully analyze (and mix_audit flagging the very
 # libraries this repo pins old on purpose would just be permanent, expected
 # noise). This only confirms each one still resolves and compiles cleanly, and
-# is formatted, across both supported OTP/Elixir combinations.
+# is formatted - on OTP 29 / Elixir 1.20.5, the one toolchain every other
+# workflow here already builds and boots releases on (appup-on-bump.yaml,
+# manual-appup.yaml, publish-recipes.yaml). This used to also check OTP 28,
+# but nothing here actually runs on OTP 28 - Jellyfish generates and
+# relup-guard-elixir verifies the real appups on OTP 29 only, so a compile
+# check on 28 was never catching anything the rest of the pipeline relies on.
 #
 # pull_request only, deliberately no push to main: every package is fully
 # isolated (its own mix.exs/mix.lock, nothing shared), so merging one
@@ -64,25 +69,20 @@ jobs:
   compile:
     needs: detect
     if: needs.detect.outputs.has_packages == 'true'
-    name: Compile ${{ matrix.package }} (OTP ${{ matrix.toolchain.otp }} / Elixir ${{ matrix.toolchain.elixir }})
+    name: Compile ${{ matrix.package }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         package: ${{ fromJson(needs.detect.outputs.packages) }}
-        toolchain:
-          - otp: 28
-            elixir: "1.19.7"
-          - otp: 29
-            elixir: "1.20.5"
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup BEAM
         uses: erlef/setup-beam@v1
         with:
-          otp-version: ${{ matrix.toolchain.otp }}
-          elixir-version: ${{ matrix.toolchain.elixir }}
+          otp-version: 29
+          elixir-version: "1.20.5"
 
       - name: Cache
         uses: actions/cache@v6
@@ -91,9 +91,9 @@ jobs:
             packages/${{ matrix.package }}/_build
             packages/${{ matrix.package }}/deps
           key: |
-            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
+            appup-catalog-dependabot-${{ matrix.package }}-otp29-elixir1.20.5-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
           restore-keys: |
-            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-
+            appup-catalog-dependabot-${{ matrix.package }}-otp29-elixir1.20.5-
 
       - name: Install Elixir dependencies and compile
         working-directory: packages/${{ matrix.package }}
