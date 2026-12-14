@@ -1,0 +1,4 @@
+%{
+  "erlexec": {:hex, :erlexec, "2.7.0", "5fd69074c3754f1236827a413f8cb1febcbfd6064f2325f564475fe657180774", [:rebar3], [], "hexpm", "3968957914b7c8cc844461e52265c4b9cecb676c3509ad18764832b68d4519ed"},
+  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+}

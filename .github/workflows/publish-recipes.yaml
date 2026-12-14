@@ -1,0 +1,329 @@
+name: Publish recipe appups on merge to main
+
+# run-name is fixed once at trigger time from the push event alone - it
+# can't see detect's output, so it can't name which packages actually
+# bumped (GitHub's own default title already shows the commit subject,
+# e.g. "Bump ecto from 3.14.1 to 3.15.0 (#33)", which is more specific
+# than this for the common case but says nothing about which workflow
+# produced it in a run list mixing several together). Trading that
+# specificity for an unambiguous label, since this is the one workflow
+# that actually signs and uploads for real, every time it runs.
+run-name: "Publish (push to main)"
+
+# Runs after a merge lands on main (or any push to it) and finds, in every
+# packages/<library>/ project, every dependency whose pinned version actually
+# changed since the last commit this job successfully processed - then builds
+# the real appup Jellyfish produces for each, the artifact a signed catalog
+# (see deployex/deployex#450) would eventually distribute.
+#
+# Three jobs:
+#   - detect: finds the last-published commit (or bootstraps), diffs every
+#     package's own mix.lock against it, and reports the result. Its output
+#     is the list of packages that have at least one forward bump - the
+#     matrix the next job runs over.
+#   - build-and-publish: one matrix entry per package detect flagged, each
+#     building/verifying/signing/uploading entirely inside its own
+#     packages/<library>/ directory - no shared mix.lock, so nothing one
+#     package's bump does can affect another's build, even if several land
+#     in the same push.
+#   - advance-tag: moves `last-published` to this commit, but only once
+#     detect succeeded and build-and-publish either succeeded or had nothing
+#     to do (skipped) - never after an actual build/verify failure.
+#
+# Tracks progress with a lightweight git tag, `last-published`, rather than
+# assuming "the previous commit" is always the right thing to diff against -
+# a run that never fired (a failed or cancelled workflow, two merges landing
+# close together) would otherwise silently skip a bump. The tag only moves
+# forward on success, by advance-tag force-pushing it to the new commit -
+# force is required because a tag has no fast-forward concept the way a
+# branch does, so a plain push cannot move one that already exists even on
+# a clean, uncontested advance with nothing else racing (confirmed the hard
+# way: every run after the tag's first bootstrap push failed here, for
+# exactly this reason, until this was fixed). Since --force bypasses git's
+# own protection against overwriting someone else's change, advance-tag
+# does the compare-and-swap itself instead: it checks the remote tag still
+# points where this run expects before force-pushing over it, and aborts if
+# not. `concurrency` below additionally keeps runs from overlapping in the
+# first place, so hitting that case in practice would mean the concurrency
+# group itself failed to do its job, not that this is the only thing
+# preventing it.
+#
+# A dependency whose version went backward (DOWNGRADE) or that has no prior
+# pin at all (ADDED) is skipped and flagged, not published - Jellyfish's own
+# diff and deployex/relup-guard-elixir were never built or tested for that
+# direction, and whether to allow it at all is a decision for a human to
+# make directly, not something this pipeline should decide on its own.
+#
+# Once an appup is built, it is signed (mix jellyfish.sign, an Ed25519
+# signature over the exact bytes) and uploaded to S3, under
+# appup-catalog-dependabot/<package>/<app>/<from>_to_<to>.appup(.sig) -
+# deliberately its own prefix, separate from appup-recipes/, which already
+# holds a real signed recipe from a different, unrelated effort this should
+# never touch. <package> and <app> are usually the same name - they can
+# differ when a package's own tracked library pulls in a transitive bump of
+# its own (e.g. a newer bandit pulling a newer hpax), which can produce a
+# second appup inside the same package's build.
+#
+# Every published bump also gets its own git tag, <app>-<from>-<to> (e.g.
+# decimal-3.2.0-3.2.1) - a durable, human-browsable marker of exactly which
+# version transition it points at, independent of last-published. Expected
+# to accumulate indefinitely; nothing here prunes them.
+#
+# Signing and uploading need their own secrets on THIS repository -
+# APPUP_SIGNING_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, plus the
+# AWS_DEFAULT_REGION and AWS_S3_BUCKET variables - none of which should be
+# copied from deployex/deployex's own secrets of the same shape: that repo's
+# AWS keys and RELEASE_SIGNING_KEY sign and store real production release
+# artifacts, and this repo's CI builds and compiles whatever Dependabot just
+# bumped - arbitrary third-party dependency code, by design, every day.
+# Sharing a key or credential across that boundary would mean a bug or a
+# compromised dependency here could reach the same key that signs real
+# deployex releases. Until a dedicated signing key and AWS credential are
+# provisioned here, signing and uploading are skipped with a note in the job
+# summary explaining why - everything up to that point (build, verify,
+# collect) still runs and still advances the last-published tag.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+env:
+  MIX_ENV: prod
+
+concurrency:
+  group: publish-recipes
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      bootstrap: ${{ steps.base.outputs.bootstrap }}
+      base_sha: ${{ steps.base.outputs.sha }}
+      packages: ${{ steps.diff.outputs.packages }}
+      has_bumps: ${{ steps.diff.outputs.has_bumps }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Find the last published commit, or bootstrap
+        id: base
+        run: |
+          if git rev-parse --verify --quiet refs/tags/last-published >/dev/null; then
+            echo "sha=$(git rev-parse refs/tags/last-published)" >> "$GITHUB_OUTPUT"
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No \`last-published\` tag yet - this is the first run. Initializing it at the current commit; nothing to publish this time." >> "$GITHUB_STEP_SUMMARY"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup BEAM
+        if: steps.base.outputs.bootstrap == 'false'
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Diff every package's mix.lock between the last published commit and HEAD
+        if: steps.base.outputs.bootstrap == 'false'
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        # Explicit `shell: bash` (rather than the implicit default, plain `bash -e`
+        # with no `pipefail`) so that if diff_lock.exs ever crashes - it is
+        # defensive against non-Hex-versioned deps, but not against a genuinely
+        # malformed mix.lock - this step fails loudly instead of silently
+        # treating a truncated result as the whole answer.
+        run: |
+          echo "### Dependency changes since the last published commit (\`$BASE_SHA\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+          packages_json="[]"
+          any_changes=false
+
+          for dir in packages/*/; do
+            pkg=$(basename "$dir")
+
+            # A package that did not exist yet at the last published commit has
+            # no old mix.lock to diff against, and nothing has been published
+            # for it before - nothing to compare.
+            git cat-file -e "$BASE_SHA:packages/$pkg/mix.lock" 2>/dev/null || continue
+
+            git show "$BASE_SHA:packages/$pkg/mix.lock" > /tmp/old_mix.lock
+            git show "HEAD:packages/$pkg/mix.lock" > /tmp/new_mix.lock
+            elixir scripts/diff_lock.exs /tmp/old_mix.lock /tmp/new_mix.lock 2>/dev/null > /tmp/lock_diff.txt
+
+            [ -s /tmp/lock_diff.txt ] || continue
+            any_changes=true
+
+            while read -r kind name rest; do
+              case "$kind" in
+                BUMP)
+                  echo "- \`$pkg\`/\`$name\`: $rest - will build and publish an appup" >> "$GITHUB_STEP_SUMMARY"
+                  packages_json=$(echo "$packages_json" | jq -c --arg pkg "$pkg" '. + [$pkg] | unique')
+                  ;;
+                DOWNGRADE)
+                  echo "- \`$pkg\`/\`$name\`: $rest - **downgrade, skipped**. Not something Jellyfish or relup-guard-elixir were built or tested for; needs a human decision, not an automatic one." >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+                ADDED)
+                  echo "- \`$pkg\`/\`$name\`: $rest - new dependency, no prior pin, skipped (nothing to hot-upgrade from)." >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+                OTHER)
+                  echo "- \`$pkg\`/\`$name\`: $rest - **skipped**." >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+              esac
+            done < /tmp/lock_diff.txt
+          done
+
+          if [ "$any_changes" = "false" ]; then
+            echo "No dependency changes found in any package." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "packages=$packages_json" >> "$GITHUB_OUTPUT"
+          if [ "$packages_json" = "[]" ]; then
+            echo "has_bumps=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_bumps=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-publish:
+    needs: detect
+    if: needs.detect.outputs.has_bumps == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJson(needs.detect.outputs.packages) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Build old and new releases and verify the hot upgrade
+        uses: deployex/relup-guard-elixir@v1
+        with:
+          old-ref: ${{ needs.detect.outputs.base_sha }}
+          release-name: appup_catalog_dependabot
+          working-directory: packages/${{ matrix.package }}
+
+      - name: Collect and tag real forward bumps
+        id: collect
+        uses: ./.github/actions/collect-and-tag-bumps
+        with:
+          dir: packages/${{ matrix.package }}
+          base-sha: ${{ needs.detect.outputs.base_sha }}
+          gh-token: ${{ github.token }}
+
+      - name: Sign and upload to S3
+        if: steps.collect.outputs.found == 'true'
+        id: publish
+        uses: ./.github/actions/sign-and-upload-to-s3
+        with:
+          dir: packages/${{ matrix.package }}
+          appup-signing-key: ${{ secrets.APPUP_SIGNING_KEY }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-default-region: ${{ vars.AWS_DEFAULT_REGION }}
+          aws-s3-bucket: ${{ vars.AWS_S3_BUCKET }}
+
+      - name: Upload the signed appups as a build artifact too
+        if: steps.collect.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-appups-${{ matrix.package }}
+          path: /tmp/to-publish/
+          retention-days: 90
+
+      - name: Note that signing/upload secrets are not configured yet
+        if: steps.collect.outputs.found == 'true' && steps.publish.outputs.configured == 'false'
+        run: |
+          {
+            echo "### Ready to sign and publish, but secrets are not set up yet"
+            echo "The \`published-appups-${{ matrix.package }}\` artifact holds what a"
+            echo "signed catalog would distribute. Nothing was signed or uploaded this"
+            echo "run - \`APPUP_SIGNING_KEY\`, \`AWS_ACCESS_KEY_ID\`,"
+            echo "\`AWS_SECRET_ACCESS_KEY\`, or the \`AWS_DEFAULT_REGION\` /"
+            echo "\`AWS_S3_BUCKET\` variables are not configured on this repository yet."
+            echo "See this workflow's own header comment for why these are"
+            echo "deliberately not copied from deployex/deployex's secrets of the"
+            echo "same shape."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # No `if:` beyond the result checks below: GitHub Actions' default condition
+  # is success(), which `always()` overrides so this still runs to check those
+  # results even if build-and-publish was skipped outright (no bumps found) -
+  # a skipped job is neither a success nor a failure, so without always() this
+  # job would never run on that path and the tag would never advance for a
+  # bootstrap or no-op push. If any matrix entry in build-and-publish actually
+  # failed, its result is "failure" even with fail-fast: false, which is
+  # excluded here on purpose - the next run then retries this exact same
+  # range instead of silently treating a failed bump as already handled.
+  advance-tag:
+    needs: [detect, build-and-publish]
+    if: |
+      always() &&
+      needs.detect.result == 'success' &&
+      (needs.build-and-publish.result == 'success' || needs.build-and-publish.result == 'skipped')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A plain (non-force) push can create a brand-new tag, but can never
+      # move one that already exists - not just on a conflicting value, on
+      # ANY value, even a clean, uncontested advance with nothing else
+      # racing. Tags have no fast-forward concept the way branches do, so
+      # the "git refuses to move an existing ref without --force" property
+      # this was built around rejects every single advance after the very
+      # first one, not just genuine conflicts - confirmed the hard way: this
+      # step failed on every run after the tag's bootstrap commit, and
+      # last-published never once advanced past it.
+      #
+      # --force is required to actually move it, so the compare-and-swap has
+      # to be done explicitly instead: check the remote tag still points at
+      # BASE_SHA (what this run started from) immediately before pushing. If
+      # something else already moved it, this aborts rather than
+      # force-pushing over a change it did not account for. The
+      # `concurrency` group at the top of this workflow should make that
+      # window impossible in practice, but this is cheap insurance against
+      # ever trusting that alone. An empty $current (the tag does not exist
+      # yet) skips the check - --force still creates it correctly.
+      - name: Advance last-published to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
+        run: |
+          # Both this check and the push below need the same auth header -
+          # see the identical comment on "Tag each published bump" above for
+          # why an unauthenticated git command against this private repo
+          # does not fail the way "tag/ref not found" would, it fails as a
+          # flat auth error, which an unguarded check would misread as
+          # "nothing there yet" instead of "could not tell."
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          current=$(git -c http.extraheader="$auth_header" ls-remote "https://github.com/${{ github.repository }}" refs/tags/last-published | cut -f1)
+          if [ -n "$current" ] && [ "$current" != "$BASE_SHA" ]; then
+            echo "::error title=last-published moved unexpectedly::Expected it to still be at ${BASE_SHA}, found ${current} instead - refusing to force-push over a change this run did not account for."
+            exit 1
+          fi
+          git -c http.extraheader="$auth_header" \
+            push --force "https://github.com/${{ github.repository }}" "HEAD:refs/tags/last-published"

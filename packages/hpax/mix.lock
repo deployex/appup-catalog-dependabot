@@ -1,0 +1,4 @@
+%{
+  "hpax": {:hex, :hpax, "1.1.0", "782931867cc23217c68fb5f68fe1a11f5e7544c7fda82c8a7019a5df5a4a1cdf", [:mix], [], "hexpm", "0b8d0f05832f55571d65ac720f79bf8994138ffbb133209dc4685eae0ad456a8"},
+  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+}

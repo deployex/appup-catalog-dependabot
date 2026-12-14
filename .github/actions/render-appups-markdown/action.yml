@@ -1,0 +1,50 @@
+name: Render generated appups as markdown
+description: >-
+  Writes whatever .appup files exist under a package's rel/appups as one
+  markdown fragment - a heading, a note, then each appup's own contents in
+  a collapsible block - for a caller to post as a PR comment or append to
+  the job summary. Shared so the exact rendering (and its shell-quoting)
+  exists in exactly one place, rather than once per caller.
+
+inputs:
+  dir:
+    description: The package directory (e.g. packages/decimal) whose rel/appups to render.
+    required: true
+  heading:
+    description: Markdown heading line, e.g. "### Jellyfish generated these appups for decimal 3.2.0 -> 3.2.1".
+    required: true
+  note:
+    description: Freeform note line(s) under the heading, e.g. what the caller's build artifact is named.
+    required: true
+
+outputs:
+  file:
+    description: Path to the rendered markdown file.
+    value: ${{ steps.render.outputs.file }}
+
+runs:
+  using: composite
+  steps:
+    - id: render
+      shell: bash
+      working-directory: ${{ inputs.dir }}
+      env:
+        HEADING: ${{ inputs.heading }}
+        NOTE: ${{ inputs.note }}
+      run: |
+        out=$(mktemp "${RUNNER_TEMP}/appups-XXXXXX.md")
+        {
+          echo "$HEADING"
+          echo
+          echo "$NOTE"
+          echo
+          find rel/appups -name '*.appup' -print0 | while IFS= read -r -d '' f; do
+            echo "<details><summary><code>$f</code></summary>"
+            echo
+            echo '```erlang'
+            cat "$f"
+            echo '```'
+            echo "</details>"
+          done
+        } > "$out"
+        echo "file=$out" >> "$GITHUB_OUTPUT"

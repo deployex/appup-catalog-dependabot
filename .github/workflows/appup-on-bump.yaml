@@ -1,0 +1,145 @@
+name: Generate and verify appup for Dependabot bump
+
+# Two independent checks on every Dependabot bump PR, both gated to actor ==
+# dependabot[bot]:
+#   - generate-appup: mechanical only, posts whatever Jellyfish generated as a PR
+#     comment for a human to read.
+#   - verify-hot-upgrade: actually boots the old release and applies the generated
+#     appup through release_handler against that live node (unpack, synthesize the
+#     relup, check_install_release, install_release, make_permanent), so this checks
+#     the appup is functional, not just that a file got generated.
+# No signing, no model review of what the appup does, no publishing - see
+# deployex/deployex#450 ("Verdicts inside the recipe" and "Recipe catalog: storage and
+# distribution") for where this fits in the larger design.
+#
+# Every tracked library lives in its own standalone project under
+# packages/<library>/, with its own mix.exs/mix.lock and no shared dependency
+# state with any other tracked library - so a Dependabot PR here always touches
+# exactly one of them. Both jobs start by working out which one, via
+# scripts/which_package_changed.sh, then build/verify only inside that directory.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  MIX_ENV: prod
+
+concurrency:
+  group: appup-on-bump-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate-appup:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (full history, to find which package changed)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine which package this PR bumps
+        id: pkg
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "dir=$(scripts/which_package_changed.sh "$BASE_SHA" "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout base (old version)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Build and release the old version, to seed the previous release
+        working-directory: ${{ steps.pkg.outputs.dir }}
+        run: mix do deps.get + release --overwrite
+
+      - name: Checkout head (new version), keeping the seeded build
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          clean: false
+          persist-credentials: false
+
+      - name: Build and release the new version - Jellyfish diffs against the seed
+        working-directory: ${{ steps.pkg.outputs.dir }}
+        run: mix do deps.get + release --overwrite
+
+      - name: Collect and upload whatever appups were generated
+        id: collect
+        uses: ./.github/actions/collect-and-upload-appups
+        with:
+          dir: ${{ steps.pkg.outputs.dir }}
+          artifact-name: generated-appups
+
+      - name: Render the generated appup(s) as markdown
+        if: steps.collect.outputs.found == 'true'
+        id: render
+        uses: ./.github/actions/render-appups-markdown
+        with:
+          dir: ${{ steps.pkg.outputs.dir }}
+          heading: "### Jellyfish generated these appups for this bump"
+          note: |
+            Not signed, not reviewed for whether the upgrade is semantically
+            safe, not published anywhere - see the `verify-hot-upgrade` job for
+            whether this appup actually applies against a live node, and the
+            `generated-appups` build artifact for the full files.
+
+      - name: Comment the generated appup(s) on the PR
+        if: steps.collect.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file "${{ steps.render.outputs.file }}"
+
+      - name: Note when nothing was generated
+        if: steps.collect.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body "Jellyfish generated no appup for this bump (no prior release version found, or nothing it tracks actually changed)."
+
+  verify-hot-upgrade:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Determine which package this PR bumps
+        id: pkg
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "dir=$(scripts/which_package_changed.sh "$BASE_SHA" "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: 29
+          elixir-version: 1.20.5
+
+      - name: Boot the old release and apply the generated appup for real
+        uses: deployex/relup-guard-elixir@v1
+        with:
+          old-ref: ${{ github.event.pull_request.base.sha }}
+          release-name: appup_catalog_dependabot
+          working-directory: ${{ steps.pkg.outputs.dir }}

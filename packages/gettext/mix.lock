@@ -1,0 +1,5 @@
+%{
+  "expo": {:hex, :expo, "1.1.1", "4202e1d2ca6e2b3b63e02f69cfe0a404f77702b041d02b58597c00992b601db5", [:mix], [], "hexpm", "5fb308b9cb359ae200b7e23d37c76978673aa1b06e2b3075d814ce12c5811640"},
+  "gettext": {:hex, :gettext, "1.1.0", "8525328f1dc494a82e248dc7cee28fc97d9045312187e15a6de0017fbcb4ff0e", [:mix], [{:expo, "~> 0.5.1 or ~> 1.0", [hex: :expo, repo: "hexpm", optional: false]}], "hexpm", "c118a7102ce83e59de843f08ac1682e9290428e4135cd09fd97afc53932fc7c4"},
+  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+}
