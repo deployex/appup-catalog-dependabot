@@ -102,3 +102,27 @@ jobs:
       - name: Formatted
         working-directory: packages/${{ matrix.package }}
         run: mix format --check-formatted
+
+  # A single, fixed name for branch protection to require - compile's own
+  # job name is dynamic (one per package per toolchain, e.g. "Compile bandit
+  # (OTP 29 / Elixir 1.20.5)"), so there is no one string that names "whichever
+  # package this PR happens to touch" across all 44 tracked libraries; marking
+  # any one of them required would wrongly block every other package's PRs
+  # forever. if: always() so this still runs (and still reports a result)
+  # even when compile never does, the correct outcome when detect found
+  # nothing to compile-check.
+  ci-ok:
+    needs: [detect, compile]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require detect to have succeeded and compile to have succeeded or been skipped
+        run: |
+          if [ "${{ needs.detect.result }}" != "success" ]; then
+            echo "detect: ${{ needs.detect.result }}"
+            exit 1
+          fi
+          if [ "${{ needs.compile.result }}" != "success" ] && [ "${{ needs.compile.result }}" != "skipped" ]; then
+            echo "compile: ${{ needs.compile.result }}"
+            exit 1
+          fi
