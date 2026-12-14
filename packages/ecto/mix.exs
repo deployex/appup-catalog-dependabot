@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Ecto.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:ecto, "== 3.14.1"}
+      {:ecto, "== 3.15.0"}
     ]
   end
 end
