@@ -1,0 +1,4 @@
+%{
+  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+  "websock": {:hex, :websock, "0.5.4", "52be7947723053313907f3405fa3dabf27ec1205893f6a1f2cfa94f11a62ad61", [:mix], [], "hexpm", "b448d8ccababb421a9757ac6b4e59a0acdd0952462cb7c0c1185f835b4d49bbe"},
+}

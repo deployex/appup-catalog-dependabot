@@ -1,0 +1,107 @@
+name: Sign and upload collected appups to S3
+description: >-
+  Checks whether signing/upload secrets are configured, and if so, signs
+  every appup already collected under /tmp/to-publish/<app>/ (Ed25519, mix
+  jellyfish.sign) and uploads each one plus its signature to S3 at
+  appup-catalog-dependabot/<app>/<name> - matching
+  DeployexPro.RecipeProvider.fetch/3's own key shape ("#{app}/#{v1}_to_#{v2}.appup"),
+  which has no idea this catalog's own packages/<dir> layout even exists.
+  Shared by every workflow that can actually publish (publish-recipes.yaml,
+  and manual-appup.yaml's opt-in publish path) so this - including where the
+  private key briefly touches disk - exists in exactly one place.
+
+inputs:
+  dir:
+    description: The package directory (e.g. packages/decimal) mix jellyfish.sign needs to run from - the one place jellyfish is actually built.
+    required: true
+  appup-signing-key:
+    description: Base64 Ed25519 private key (the APPUP_SIGNING_KEY secret).
+    required: true
+  aws-access-key-id:
+    required: true
+  aws-secret-access-key:
+    required: true
+  aws-default-region:
+    required: true
+  aws-s3-bucket:
+    required: true
+
+outputs:
+  configured:
+    description: "'true' if every required secret/variable was non-empty, 'false' otherwise."
+    value: ${{ steps.creds.outputs.configured }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether signing and upload secrets are configured
+      id: creds
+      shell: bash
+      env:
+        APPUP_SIGNING_KEY: ${{ inputs.appup-signing-key }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
+        AWS_DEFAULT_REGION: ${{ inputs.aws-default-region }}
+        AWS_S3_BUCKET: ${{ inputs.aws-s3-bucket }}
+      run: |
+        if [ -n "$APPUP_SIGNING_KEY" ] && [ -n "$AWS_ACCESS_KEY_ID" ] && \
+           [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_DEFAULT_REGION" ] && \
+           [ -n "$AWS_S3_BUCKET" ]; then
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "configured=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    # The private key only ever exists as a file for the few seconds this
+    # step runs, in the runner's own temp directory, never logged, and
+    # removed (via trap, so it is cleaned up even if signing fails partway
+    # through) before the step ends. Runs from `dir`, not wherever the
+    # caller's job happens to be - mix jellyfish.sign needs a real Mix
+    # project that actually has jellyfish built, and only packages/<name>
+    # is one; there is no shared root mix.exs. The appup paths themselves
+    # stay absolute
+    # (/tmp/to-publish/...), so the glob below is unaffected by which
+    # directory this runs from.
+    - name: Sign the collected appups
+      if: steps.creds.outputs.configured == 'true'
+      shell: bash
+      working-directory: ${{ inputs.dir }}
+      env:
+        APPUP_SIGNING_KEY: ${{ inputs.appup-signing-key }}
+      run: |
+        key_file=$(mktemp)
+        trap 'rm -f "$key_file"' EXIT
+        printf '%s' "$APPUP_SIGNING_KEY" > "$key_file"
+        for appup in /tmp/to-publish/*/*.appup; do
+          mix jellyfish.sign "$appup" --key "$key_file"
+        done
+
+    - name: Upload signed appups to S3
+      if: steps.creds.outputs.configured == 'true'
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
+        AWS_DEFAULT_REGION: ${{ inputs.aws-default-region }}
+        AWS_S3_BUCKET: ${{ inputs.aws-s3-bucket }}
+      run: |
+        {
+          echo "### Published to S3"
+          echo "Uploaded under the \`appup-catalog-dependabot/\` prefix (bucket is the"
+          echo "\`AWS_S3_BUCKET\` repository variable, deliberately not echoed here) -"
+          echo "not \`appup-recipes/\`, which holds a separate catalog's own test data."
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        for appup in /tmp/to-publish/*/*.appup; do
+          [ -f "$appup" ] || continue
+          app=$(basename "$(dirname "$appup")")
+          name=$(basename "$appup")
+          transition="${name%.appup}"
+          # --quiet: aws s3 cp otherwise prints the destination URI (so the
+          # real bucket name) to stdout on every copy, and AWS_S3_BUCKET is a
+          # plain repository variable, not a secret - GitHub only masks
+          # secrets, so that line would sit in the raw log unredacted.
+          aws s3 cp --quiet "$appup" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name"
+          aws s3 cp --quiet "$appup.sig" "s3://$AWS_S3_BUCKET/appup-catalog-dependabot/$app/$name.sig"
+          echo "- \`$app\` \`${transition/_to_/ -> }\`" >> "$GITHUB_STEP_SUMMARY"
+        done

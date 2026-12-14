@@ -1,0 +1,128 @@
+name: AppupCatalogDependabot CI
+
+# Each packages/<library>/ project is standalone - no app code, no tests, nothing
+# for Credo or mix_audit to usefully analyze (and mix_audit flagging the very
+# libraries this repo pins old on purpose would just be permanent, expected
+# noise). This only confirms each one still resolves and compiles cleanly, and
+# is formatted, across both supported OTP/Elixir combinations.
+#
+# pull_request only, deliberately no push to main: every package is fully
+# isolated (its own mix.exs/mix.lock, nothing shared), so merging one
+# package's PR can never be affected by another package's PR merging
+# first - the merged tree is always exactly what pull_request already
+# checked. Re-running the same matrix again on push would just duplicate
+# that, not catch anything new.
+#
+# Also scoped to only the packages a PR actually touches, not the full
+# tracked list every time: a Dependabot PR always touches exactly one, and
+# even a PR that adds several at once (or changes shared tooling and
+# touches none) only needs checking against what it actually changed -
+# the other packages' compile status can't have changed alongside it.
+
+on:
+  pull_request:
+    branches: [main]
+
+env:
+  MIX_ENV: prod
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.diff.outputs.packages }}
+      has_packages: ${{ steps.diff.outputs.has_packages }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Find which packages this PR actually touches
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- 'packages/*/mix.exs' 'packages/*/mix.lock' |
+            sed -E 's#^packages/([^/]+)/.*#\1#' | sort -u)
+          packages_json=$(printf '%s\n' "$changed" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "packages=$packages_json" >> "$GITHUB_OUTPUT"
+          if [ "$(echo "$packages_json" | jq 'length')" -gt 0 ]; then
+            echo "has_packages=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_packages=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### Packages this PR touches"
+            if [ "$(echo "$packages_json" | jq 'length')" -gt 0 ]; then
+              echo "$packages_json" | jq -r '.[] | "- `\(.)`"'
+            else
+              echo "None - nothing under packages/*/mix.exs or packages/*/mix.lock changed, so there is nothing for this workflow to compile-check."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  compile:
+    needs: detect
+    if: needs.detect.outputs.has_packages == 'true'
+    name: Compile ${{ matrix.package }} (OTP ${{ matrix.toolchain.otp }} / Elixir ${{ matrix.toolchain.elixir }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJson(needs.detect.outputs.packages) }}
+        toolchain:
+          - otp: 28
+            elixir: "1.19.7"
+          - otp: 29
+            elixir: "1.20.5"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup BEAM
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.toolchain.otp }}
+          elixir-version: ${{ matrix.toolchain.elixir }}
+
+      - name: Cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/${{ matrix.package }}/_build
+            packages/${{ matrix.package }}/deps
+          key: |
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-${{ hashFiles(format('packages/{0}/mix.lock', matrix.package)) }}
+          restore-keys: |
+            appup-catalog-dependabot-${{ matrix.package }}-${{ matrix.toolchain.otp }}-${{ matrix.toolchain.elixir }}-
+
+      - name: Install Elixir dependencies and compile
+        working-directory: packages/${{ matrix.package }}
+        run: mix do deps.get + compile --warnings-as-errors
+
+      - name: Formatted
+        working-directory: packages/${{ matrix.package }}
+        run: mix format --check-formatted
+
+  # A single, fixed name for branch protection to require - compile's own
+  # job name is dynamic (one per package per toolchain, e.g. "Compile bandit
+  # (OTP 29 / Elixir 1.20.5)"), so there is no one string that names "whichever
+  # package this PR happens to touch" across all 44 tracked libraries; marking
+  # any one of them required would wrongly block every other package's PRs
+  # forever. if: always() so this still runs (and still reports a result)
+  # even when compile never does, the correct outcome when detect found
+  # nothing to compile-check.
+  ci-ok:
+    needs: [detect, compile]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require detect to have succeeded and compile to have succeeded or been skipped
+        run: |
+          if [ "${{ needs.detect.result }}" != "success" ]; then
+            echo "detect: ${{ needs.detect.result }}"
+            exit 1
+          fi
+          if [ "${{ needs.compile.result }}" != "success" ] && [ "${{ needs.compile.result }}" != "skipped" ]; then
+            echo "compile: ${{ needs.compile.result }}"
+            exit 1
+          fi

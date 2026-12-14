@@ -1,0 +1,4 @@
+%{
+  "configparser_ex": {:hex, :configparser_ex, "5.0.1", "a17cf2bf5b85756eea3d9a18d1fb8b37e81000a756336b5b76a693db4bd5e4a9", [:mix], [], "hexpm", "ba16c7a7a68b79ffbdf61e3079dc6a5fd2fb0c8764ab005439a4591973c519f9"},
+  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+}
