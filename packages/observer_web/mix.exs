@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.ObserverWeb.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:observer_web, "== 0.2.10"}
+      {:observer_web, "== 1.3.0"}
     ]
   end
 end
