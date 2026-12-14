@@ -9,10 +9,19 @@ version: 2
 # scripts/which_package_changed.sh). This only collapses the config - a new
 # packages/<name>/ project is picked up automatically, no dependabot.yml
 # edit needed to track it.
+#
+# open-pull-requests-limit changes meaning here, not just value: with one
+# entry per directory (the old shape), each directory's 20-slot allowance
+# was independent and never actually binding (one Hex dependency each, so
+# never more than one or two open PRs apiece). With directories: (plural),
+# the limit is one shared ceiling across every matched directory combined -
+# too low, and some libraries' bumps would silently wait for a free slot
+# with no error. Set to comfortably cover all 44 needing a bump at once;
+# revisit if the tracked count grows meaningfully past this.
 updates:
   - package-ecosystem: "mix"
     directories:
       - "/packages/*"
     schedule:
       interval: "daily"
-    open-pull-requests-limit: 20
+    open-pull-requests-limit: 50
