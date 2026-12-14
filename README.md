@@ -104,17 +104,31 @@ schedule.
 Each of these is its own standalone project under `packages/<name>/`, pinned a version
 or two behind latest on purpose (exact `==` requirement), so Dependabot has a real,
 concrete bump to propose for each one, fully independent of every other package's own
-pin: `bandit`, `broadway`, `decimal`, `ecto`, `finch`, `gettext`, `hpax`, `jason`,
-`mint`, `oban`, `phoenix`, `plug`, `req`, `telemetry_metrics`, `websock`.
+pin.
+44 tracked, alphabetically: `bandit`, `briefly`, `broadway`, `configparser_ex`,
+`db_connection`, `decimal`, `ecto`, `ecto_sql`, `erlexec`, `ex_acme`, `ex_aws`,
+`ex_aws_s3`, `finch`, `gettext`, `goth`, `hpax`, `idna`, `jason`, `jose`, `mime`,
+`mint`, `nimble_options`, `nimble_pool`, `oban`, `observer_web`, `phoenix`,
+`phoenix_html`, `phoenix_live_view`, `phoenix_pubsub`, `phoenix_template`, `plug`,
+`plug_crypto`, `postgrex`, `req`, `swoosh`, `telemetry`, `telemetry_metrics`,
+`telemetry_metrics_prometheus_core`, `telemetry_poller`, `websock`, `websock_adapter`,
+`x509`, `yamerl`, `yaml_elixir`.
 
-`decimal`, `hpax`, `mint`, and `websock` are not top-level application dependencies in
-any real project - they're transitive dependencies of some of the others (`hpax`/`mint`
-come in via `bandit`/`finch`, `decimal` via `ecto`, `websock` via `bandit`). Dependabot
-only ever proposes a bump for something listed directly in a `mix.exs` it watches - its
-`allow: dependency-type: indirect/all` setting has no effect for Hex projects
+14 of these are not top-level application dependencies in any real project - they're
+transitive dependencies of some of the others: `decimal` (via `ecto`), `hpax` (via
+`bandit`/`finch`), `mint` (via `finch`), `websock` (via `bandit`), `db_connection` (via
+`postgrex`/`ecto_sql`), `idna` (via `swoosh`), `mime` (via `plug`/`phoenix` and most of
+the others that speak HTTP), `nimble_options` (via `finch`/`req`/`broadway`),
+`nimble_pool` (via `finch`/`req`), `phoenix_html` (via `phoenix_live_view`),
+`phoenix_template` (via `phoenix`/`phoenix_live_view`), `telemetry` (pulled in by
+nearly every other package here), `websock_adapter` (via `phoenix`), and `yamerl` (via
+`yaml_elixir`).
+Dependabot only ever proposes a bump for something listed directly in a `mix.exs` it
+watches - its `allow: dependency-type: indirect/all` setting has no effect for Hex
+projects
 ([dependabot-core#16907](https://github.com/dependabot/dependabot-core/issues/16907)) -
-so each gets its own package here specifically so its own version bumps are exercised
-too, not just whatever its parent's requirement happens to resolve to.
+so each of these 14 gets its own package here specifically so its own version bumps are
+exercised too, not just whatever its parent's requirement happens to resolve to.
 
 Each `packages/<library>/mix.exs` is fully self-contained - deliberately not sharing a
 helper file the way they once did, since Dependabot's own Hex updater only fetches
