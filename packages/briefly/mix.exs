@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Briefly.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:briefly, "== 0.5.0"}
+      {:briefly, "== 0.5.1"}
     ]
   end
 end
