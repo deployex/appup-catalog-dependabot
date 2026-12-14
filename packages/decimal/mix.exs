@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Decimal.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:decimal, "== 3.2.0"}
+      {:decimal, "== 3.2.1"}
     ]
   end
 end
