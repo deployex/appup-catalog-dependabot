@@ -12,18 +12,17 @@ name: Generate and verify appup for Dependabot bump
 # deployex/deployex#450 ("Verdicts inside the recipe" and "Recipe catalog: storage and
 # distribution") for where this fits in the larger design.
 #
-# auto-approve then approves and queues auto-merge for any bump, any version
-# jump, once both checks above have passed - mechanically functional is not the
-# same claim as semantically safe (see .claude/skills/appup-dependency-review for
-# why that distinction matters here), but this repo currently trusts the
-# mechanical checks alone regardless of how big the jump is. It uses a GitHub
-# App's installation token, not the default GITHUB_TOKEN, for two
-# concrete reasons: GitHub flatly disallows approving a pull request with the
-# token of the same workflow run that pull request triggered, and separately, a
-# push made with GITHUB_TOKEN doesn't retrigger other workflows - the auto-merge
-# this enables pushes straight to main, and publish-recipes.yaml (push-triggered)
-# needs that push to actually fire normally, not get silently swallowed by
-# GitHub's own loop-prevention.
+# auto-approve-bump.yaml then approves and queues auto-merge for any bump, any
+# version jump, once both checks above have passed - mechanically functional
+# is not the same claim as semantically safe (see
+# .claude/skills/appup-dependency-review for why that distinction matters
+# here), but this repo currently trusts the mechanical checks alone regardless
+# of how big the jump is. It lives in its own workflow file, triggered by
+# workflow_run instead of sharing this file's pull_request trigger, because
+# GitHub withholds all repository secrets from a workflow run triggered by a
+# Dependabot-authored pull_request event - auto-approve-bump.yaml's own header
+# explains why that forces the split, and why it needs a GitHub App's
+# installation token rather than the default GITHUB_TOKEN regardless.
 #
 # Every tracked library lives in its own standalone project under
 # packages/<library>/, with its own mix.exs/mix.lock and no shared dependency
@@ -156,31 +155,3 @@ jobs:
           old-ref: ${{ github.event.pull_request.base.sha }}
           release-name: appup_catalog_dependabot
           working-directory: ${{ steps.pkg.outputs.dir }}
-
-  auto-approve:
-    needs: [generate-appup, verify-hot-upgrade]
-    if: github.actor == 'dependabot[bot]'
-    runs-on: ubuntu-24.04
-    steps:
-      # Not GITHUB_TOKEN: GitHub refuses a review approval made with the token
-      # of the same workflow run the target pull request triggered, no matter
-      # what permissions are granted - this needs a genuinely separate
-      # identity. auto-pilot-for-appup is installed on this repo only, with
-      # just contents:write and pull-requests:write.
-      - name: Mint a short-lived token for auto-pilot-for-appup
-        id: app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.APPROVE_BOT_APP_ID }}
-          private-key: ${{ secrets.APPROVE_BOT_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: appup-catalog-dependabot
-
-      - name: Approve and queue auto-merge
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: |
-          gh pr review "$PR_URL" --approve \
-            --body "Mechanically verified: generate-appup produced an appup and verify-hot-upgrade applied it against a real booted node with zero structural differences from a fresh boot. Auto-approved on that basis alone, any version jump. That proves the upgrade is mechanically functional, not that it's semantically safe (see .claude/skills/appup-dependency-review)."
-          gh pr merge "$PR_URL" --auto --squash
