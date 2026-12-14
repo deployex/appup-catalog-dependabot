@@ -2,17 +2,17 @@ name: Collect and tag real forward bumps
 description: >-
   Diffs one package's mix.lock between a base commit and HEAD, collects only
   the appups for dependencies that actually moved forward into
-  /tmp/to-publish/<pkg>/<name>/, and tags each one <name>-<old>-<new>.
-  Shared by every workflow that can actually publish (publish-recipes.yaml,
-  and manual-appup.yaml's opt-in publish path) so this logic - and its
-  already-once-wrong auth handling - exists in exactly one place.
+  /tmp/to-publish/<name>/ - <name> being the OTP app whose appup it is, the
+  only key the real catalog (DeployexPro.RecipeProvider) knows about, not
+  this repo's own packages/<dir> layout - and tags each one
+  <name>-<old>-<new>. Shared by every workflow that can actually publish
+  (publish-recipes.yaml, and manual-appup.yaml's opt-in publish path) so
+  this logic - and its already-once-wrong auth handling - exists in exactly
+  one place.
 
 inputs:
   dir:
     description: The package directory (e.g. packages/decimal) whose mix.lock and rel/appups to use.
-    required: true
-  pkg:
-    description: Name to collect under (/tmp/to-publish/<pkg>/...) and to use in the job summary.
     required: true
   base-sha:
     description: Commit to diff this package's mix.lock against (the old version).
@@ -44,15 +44,14 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.dir }}
-        PKG: ${{ inputs.pkg }}
       run: |
         mkdir -p /tmp/to-publish
         found=false
         while read -r kind name rest; do
           [ "$kind" = "BUMP" ] || continue
           if [ -d "$DIR/rel/appups/$name" ]; then
-            mkdir -p "/tmp/to-publish/$PKG/$name"
-            cp -r "$DIR/rel/appups/$name"/. "/tmp/to-publish/$PKG/$name/"
+            mkdir -p "/tmp/to-publish/$name"
+            cp -r "$DIR/rel/appups/$name"/. "/tmp/to-publish/$name/"
             found=true
           fi
         done < /tmp/lock_diff.txt
@@ -71,11 +70,10 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.gh-token }}
-        PKG: ${{ inputs.pkg }}
       run: |
         while read -r kind name old_version new_version; do
           [ "$kind" = "BUMP" ] || continue
-          [ -d "/tmp/to-publish/$PKG/$name" ] || continue
+          [ -d "/tmp/to-publish/$name" ] || continue
           tag="${name}-${old_version}-${new_version}"
           # Both this existence check and the push below need the same auth
           # header - actions/checkout runs with persist-credentials: false,
