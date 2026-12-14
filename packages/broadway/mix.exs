@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Broadway.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:broadway, "== 1.2.0"}
+      {:broadway, "== 1.3.1"}
     ]
   end
 end
