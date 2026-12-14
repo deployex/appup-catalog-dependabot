@@ -1,0 +1,65 @@
+name: Auto-approve and merge a verified Dependabot bump
+
+# Split out from appup-on-bump.yaml's own pull_request trigger because GitHub
+# withholds all repository secrets (and downgrades GITHUB_TOKEN to read-only)
+# from any workflow run whose triggering pull_request event was authored by
+# dependabot[bot] - a deliberate anti-exfiltration measure, not a bug, since a
+# compromised dependency bump could otherwise read out repo secrets through a
+# crafted build step. auto-approve needs a real secret
+# (APPROVE_BOT_PRIVATE_KEY), so it can't live in that trigger - confirmed the
+# hard way: generate-appup/verify-hot-upgrade (no secrets needed) ran fine
+# under pull_request, auto-approve failed with
+# "[@octokit/auth-app] privateKey option is required" because the secret
+# simply wasn't passed to that run.
+#
+# workflow_run instead: it always runs with full secrets access regardless of
+# which actor triggered the workflow it's watching, because the workflow FILE
+# itself is read from the base branch (main), not from the PR - the standard,
+# documented pattern for "react with privilege once CI on an untrusted PR has
+# finished", the same role pull_request_target usually plays, but without
+# needing to separately poll for generate-appup/verify-hot-upgrade to finish:
+# workflow_run only fires once its named workflow's run has actually
+# completed.
+#
+# github.event.workflow_run.pull_requests is only populated when the PR's
+# head branch lives in this same repository (true here - Dependabot always
+# opens dependabot/hex/... branches in-repo, never from a fork).
+
+on:
+  workflow_run:
+    workflows: ["Generate and verify appup for Dependabot bump"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  auto-approve:
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      # Not GITHUB_TOKEN: GitHub refuses a review approval made with the token
+      # of the same workflow run the target pull request triggered, no matter
+      # what permissions are granted - this needs a genuinely separate
+      # identity. auto-pilot-for-appup is installed on this repo only, with
+      # just contents:write and pull-requests:write.
+      - name: Mint a short-lived token for auto-pilot-for-appup
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.APPROVE_BOT_APP_ID }}
+          private-key: ${{ secrets.APPROVE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: appup-catalog-dependabot
+
+      - name: Approve and queue auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_URL: https://github.com/${{ github.repository }}/pull/${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          gh pr review "$PR_URL" --approve \
+            --body "Mechanically verified: generate-appup produced an appup and verify-hot-upgrade applied it against a real booted node with zero structural differences from a fresh boot. Auto-approved on that basis alone, any version jump. That proves the upgrade is mechanically functional, not that it's semantically safe (see .claude/skills/appup-dependency-review)."
+          gh pr merge "$PR_URL" --auto --squash
