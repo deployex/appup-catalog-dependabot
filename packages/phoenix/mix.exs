@@ -32,7 +32,7 @@ defmodule AppupCatalogDependabot.Phoenix.MixProject do
   defp deps do
     [
       {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
-      {:phoenix, "== 1.8.18"}
+      {:phoenix, "== 1.8.19"}
     ]
   end
 end
