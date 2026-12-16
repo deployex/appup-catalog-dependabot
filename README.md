@@ -1,8 +1,7 @@
 # AppupCatalogDependabot
 
-A mechanical-only test: can Dependabot's own version-bump cadence drive Jellyfish into
-generating real candidate appups for common Elixir libraries, continuously, with no
-human or model in the loop?
+Dependabot's own version-bump cadence drives Jellyfish into generating real candidate
+appups for common Elixir libraries, continuously, with no human or model in the loop.
 
 This app does nothing. Each tracked library lives in its own standalone project under
 `packages/<library>/`, with its own `mix.exs`/`mix.lock` and no shared dependency state
@@ -44,8 +43,8 @@ run what another one does:
   signing/upload/tag logic (`.github/actions/collect-and-tag-bumps`,
   `.github/actions/sign-and-upload-to-s3`), not a second copy of it.
 
-This tests one narrow question in isolation: does the *mechanical* half of catalog
-bootstrapping work at all. The *trust* half - verified recipes, blocked verdicts,
+This covers only the *mechanical* half of catalog bootstrapping: whether a generated
+appup actually applies. The *trust* half - verified recipes, blocked verdicts,
 partial notes for app-side review - is design only right now, written up in
 [deployex/deployex#450](https://github.com/deployex/deployex/issues/450) ("Recipe
 catalog: storage and distribution" and "Verdicts inside the recipe: safe, blocked,
