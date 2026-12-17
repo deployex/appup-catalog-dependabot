@@ -1,5 +1,5 @@
 %{
   "hpax": {:hex, :hpax, "1.1.1", "0bc15ce09488186761fc6c54d080f80e6b6c11238757c6c668f245581fa0c86e", [:mix], [], "hexpm", "0eef23a72942a8959cd77f61ba681cf1f0a5c55082414d501a89cda411a86c78"},
-  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+  "jellyfish": {:hex, :jellyfish, "1.1.0", "102a97784bf9a9f738404a04bddcb3cea8cf24a38281f358cd0daeda3434791a", [:mix], [], "hexpm", "7d3d172c85669edc55837870f82c93892c26d235370cb1ee251b544d8d042fcd"},
   "mint": {:hex, :mint, "1.12.0", "41be3b775044a0ece91c7336824ece1e6d8698dbc95422b726c18068b30c3c36", [:mix], [{:castore, "~> 0.1.0 or ~> 1.0", [hex: :castore, repo: "hexpm", optional: true]}, {:hpax, "~> 1.1", [hex: :hpax, repo: "hexpm", optional: false]}], "hexpm", "47e7d193c3a687943b0b6afcca8216a05d06c2ec39e194322fd299c10ab7e686"},
 }

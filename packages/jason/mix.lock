@@ -1,4 +1,4 @@
 %{
   "jason": {:hex, :jason, "1.4.5", "2e3a008590b0b8d7388c20293e9dcc9cf3e5d642fd2a114e4cbbb52e595d940a", [:mix], [{:decimal, "~> 1.0 or ~> 2.0 or ~> 3.0", [hex: :decimal, repo: "hexpm", optional: true]}], "hexpm", "b0c823996102bcd0239b3c2444eb00409b72f6a140c1950bc8b457d836b30684"},
-  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+  "jellyfish": {:hex, :jellyfish, "1.1.0", "102a97784bf9a9f738404a04bddcb3cea8cf24a38281f358cd0daeda3434791a", [:mix], [], "hexpm", "7d3d172c85669edc55837870f82c93892c26d235370cb1ee251b544d8d042fcd"},
 }

@@ -27,11 +27,9 @@ defmodule AppupCatalogDependabot.X509.MixProject do
     [extra_applications: [:logger, :sasl]]
   end
 
-  # Pinned to the branch that adds Jellyfish.Releases.RecipeProvider, not yet
-  # merged. Switch to a Hex version requirement once that ships a release.
   defp deps do
     [
-      {:jellyfish, github: "deployex/jellyfish", ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"},
+      {:jellyfish, "~> 1.1"},
       {:x509, "== 0.9.2"}
     ]
   end
