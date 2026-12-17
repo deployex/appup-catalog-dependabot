@@ -80,6 +80,7 @@ on:
           - nimble_options
           - nimble_pool
           - oban
+          - oban_web
           - observer_web
           - phoenix
           - phoenix_html

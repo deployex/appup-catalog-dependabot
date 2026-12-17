@@ -104,10 +104,10 @@ Each of these is its own standalone project under `packages/<name>/`, pinned a v
 or two behind latest on purpose (exact `==` requirement), so Dependabot has a real,
 concrete bump to propose for each one, fully independent of every other package's own
 pin.
-44 tracked, alphabetically: `bandit`, `briefly`, `broadway`, `configparser_ex`,
+45 tracked, alphabetically: `bandit`, `briefly`, `broadway`, `configparser_ex`,
 `db_connection`, `decimal`, `ecto`, `ecto_sql`, `erlexec`, `ex_acme`, `ex_aws`,
 `ex_aws_s3`, `finch`, `gettext`, `goth`, `hpax`, `idna`, `jason`, `jose`, `mime`,
-`mint`, `nimble_options`, `nimble_pool`, `oban`, `observer_web`, `phoenix`,
+`mint`, `nimble_options`, `nimble_pool`, `oban`, `oban_web`, `observer_web`, `phoenix`,
 `phoenix_html`, `phoenix_live_view`, `phoenix_pubsub`, `phoenix_template`, `plug`,
 `plug_crypto`, `postgrex`, `req`, `swoosh`, `telemetry`, `telemetry_metrics`,
 `telemetry_metrics_prometheus_core`, `telemetry_poller`, `websock`, `websock_adapter`,
