@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.Mint.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:mint, "== 1.12.0"}
+      {:mint, "== 1.12.1"}
     ]
   end
 end
