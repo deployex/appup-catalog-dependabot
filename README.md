@@ -104,24 +104,24 @@ Each of these is its own standalone project under `packages/<name>/`, pinned a v
 or two behind latest on purpose (exact `==` requirement), so Dependabot has a real,
 concrete bump to propose for each one, fully independent of every other package's own
 pin.
-44 tracked, alphabetically: `bandit`, `briefly`, `broadway`, `configparser_ex`,
+46 tracked, alphabetically: `bandit`, `briefly`, `broadway`, `configparser_ex`,
 `db_connection`, `decimal`, `ecto`, `ecto_sql`, `erlexec`, `ex_acme`, `ex_aws`,
 `ex_aws_s3`, `finch`, `gettext`, `goth`, `hpax`, `idna`, `jason`, `jose`, `mime`,
-`mint`, `nimble_options`, `nimble_pool`, `oban`, `observer_web`, `phoenix`,
-`phoenix_html`, `phoenix_live_view`, `phoenix_pubsub`, `phoenix_template`, `plug`,
-`plug_crypto`, `postgrex`, `req`, `swoosh`, `telemetry`, `telemetry_metrics`,
+`mint`, `nimble_options`, `nimble_pool`, `oban`, `oban_met`, `oban_web`, `observer_web`,
+`phoenix`, `phoenix_html`, `phoenix_live_view`, `phoenix_pubsub`, `phoenix_template`,
+`plug`, `plug_crypto`, `postgrex`, `req`, `swoosh`, `telemetry`, `telemetry_metrics`,
 `telemetry_metrics_prometheus_core`, `telemetry_poller`, `websock`, `websock_adapter`,
 `x509`, `yamerl`, `yaml_elixir`.
 
-14 of these are not top-level application dependencies in any real project - they're
+15 of these are not top-level application dependencies in any real project - they're
 transitive dependencies of some of the others: `decimal` (via `ecto`), `hpax` (via
 `bandit`/`finch`), `mint` (via `finch`), `websock` (via `bandit`), `db_connection` (via
 `postgrex`/`ecto_sql`), `idna` (via `swoosh`), `mime` (via `plug`/`phoenix` and most of
 the others that speak HTTP), `nimble_options` (via `finch`/`req`/`broadway`),
-`nimble_pool` (via `finch`/`req`), `phoenix_html` (via `phoenix_live_view`),
-`phoenix_template` (via `phoenix`/`phoenix_live_view`), `telemetry` (pulled in by
-nearly every other package here), `websock_adapter` (via `phoenix`), and `yamerl` (via
-`yaml_elixir`).
+`nimble_pool` (via `finch`/`req`), `oban_met` (via `oban_web`), `phoenix_html` (via
+`phoenix_live_view`), `phoenix_template` (via `phoenix`/`phoenix_live_view`),
+`telemetry` (pulled in by nearly every other package here), `websock_adapter` (via
+`phoenix`), and `yamerl` (via `yaml_elixir`).
 Dependabot only ever proposes a bump for something listed directly in a `mix.exs` it
 watches - its `allow: dependency-type: indirect/all` setting has no effect for Hex
 projects
