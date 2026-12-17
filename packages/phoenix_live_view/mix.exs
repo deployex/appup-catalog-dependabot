@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.PhoenixLiveView.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:phoenix_live_view, "== 1.2.16"}
+      {:phoenix_live_view, "== 1.2.17"}
     ]
   end
 end
