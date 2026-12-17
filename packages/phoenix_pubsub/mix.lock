@@ -1,4 +1,4 @@
 %{
-  "jellyfish": {:git, "https://github.com/deployex/jellyfish.git", "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf", [ref: "a674f39d12bc40fc697ffbb4d69c52c48f5a19bf"]},
+  "jellyfish": {:hex, :jellyfish, "1.1.0", "102a97784bf9a9f738404a04bddcb3cea8cf24a38281f358cd0daeda3434791a", [:mix], [], "hexpm", "7d3d172c85669edc55837870f82c93892c26d235370cb1ee251b544d8d042fcd"},
   "phoenix_pubsub": {:hex, :phoenix_pubsub, "2.4.1", "2ff3e7ba8b432120989870997b9adaefb76e1f63805554ab0b9e948987981f4b", [:mix], [], "hexpm", "352fba7a87bf61395b6e97da66944ad9b1bfe5459e5981039f60d68270bd9700"},
 }
