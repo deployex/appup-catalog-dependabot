@@ -47,7 +47,7 @@ concurrency:
 
 jobs:
   generate-appup:
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout (full history, to find which package changed)
@@ -126,7 +126,7 @@ jobs:
             --body "Jellyfish generated no appup for this bump (no prior release version found, or nothing it tracks actually changed)."
 
   verify-hot-upgrade:
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
