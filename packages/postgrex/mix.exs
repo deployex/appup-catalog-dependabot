@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.Postgrex.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:postgrex, "== 0.23.0"}
+      {:postgrex, "== 0.23.1"}
     ]
   end
 end
