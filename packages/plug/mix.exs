@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.Plug.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:plug, "== 1.20.6"}
+      {:plug, "== 1.21.0"}
     ]
   end
 end
