@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.Swoosh.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:swoosh, "== 1.31.1"}
+      {:swoosh, "== 1.32.0"}
     ]
   end
 end
