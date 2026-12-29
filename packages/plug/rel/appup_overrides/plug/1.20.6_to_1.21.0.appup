@@ -1,0 +1,112 @@
+%% Jellyfish's generated appup for this bump updates Plug.Upload.Supervisor
+%% with {update, 'Elixir.Plug.Upload.Supervisor', supervisor}, which is the
+%% standard OTP way to hot-upgrade a supervisor: it makes the running
+%% process call code_change, which calls back into the module's own
+%% init/1 to get a fresh child spec. That is expected, documented OTP
+%% behaviour - the bug is on Plug's side: Plug.Upload.Supervisor.init/1 is
+%% not safe to call twice on the same process. It unconditionally creates
+%% two named ETS tables (Plug.Upload.Dir, Plug.Upload.Path) with no
+%% existence check, so the second call crashes with
+%% {badarg, [... error_info: #{cause: already_exists} ...]}, which fails
+%% the whole upgrade (verified against a live node by this repo's
+%% verify-hot-upgrade job, run 52194705445).
+%%
+%% Plug.Upload.Supervisor is started directly as a child of Plug.Application
+%% (plug/lib/plug/application.ex), under the child id that defaults to the
+%% module name. Stopping it there instead of updating it in place lets OTP
+%% reclaim its named ETS tables with their dead owner, so the fresh init/1
+%% that start_link runs on restart creates them cleanly - the same fix
+%% Jellyfish's own moduledoc documents for exactly this situation.
+%%
+%% The {update, 'Elixir.Plug.Upload', {advanced, []}, []} instruction right
+%% after is left as Jellyfish generated it: by the time it runs, the
+%% restarted Plug.Upload.Supervisor subtree has already killed every
+%% process that was running the old Plug.Upload code (it is one of
+%% Plug.Upload.Supervisor's own descendants, via the PartitionSupervisor),
+%% and every process running it now already started on the new code - so
+%% this instruction matches no live process and is a harmless no-op.
+{"1.21.0",
+ [{"1.20.6",
+   [{load_module,'Elixir.Plug.Application',[]},
+    {load_module,'Elixir.Plug.Builder',[]},
+    {load_module,'Elixir.Plug.Conn.Adapter',[]},
+    {load_module,'Elixir.Plug.Conn.Cookies',[]},
+    {load_module,'Elixir.Plug.Conn.Status',[]},
+    {load_module,'Elixir.Plug.Conn.Utils',[]},
+    {load_module,'Elixir.Plug.HTML',[]},
+    {load_module,'Elixir.Plug.MethodOverride',[]},
+    {load_module,'Elixir.Plug.Parsers.RequestTooLargeError',[]},
+    {load_module,'Elixir.Plug.Router.Utils',[]},
+    {load_module,'Elixir.Plug.Session.COOKIE',[]},
+    {stop,['Elixir.Plug.Upload.Supervisor']},
+    {load_module,'Elixir.Plug.Upload.Supervisor',[]},
+    {start,['Elixir.Plug.Upload.Supervisor']},
+    {update,'Elixir.Plug.Upload',{advanced,[]},[]},
+    {load_module,plug_multipart,[]},
+    {load_module,'Elixir.Plug.Conn.Query',['Elixir.Plug.Conn.Utils']},
+    {load_module,'Elixir.Plug.Adapters.Test.Conn',['Elixir.Plug.Conn.Query']},
+    {load_module,'Elixir.Plug.Conn',
+                 ['Elixir.Plug.Conn.Cookies','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Status','Elixir.Plug.Conn.Utils',
+                  plug_multipart]},
+    {load_module,'Elixir.Plug.CSRFProtection',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.ErrorHandler',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.SSL',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.Session',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.Parsers.JSON',
+                 ['Elixir.Plug.Conn',
+                  'Elixir.Plug.Parsers.RequestTooLargeError']},
+    {load_module,'Elixir.Plug.Router',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Router.Utils']},
+    {load_module,'Elixir.Plug.Static',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Utils',
+                  'Elixir.Plug.Router.Utils']},
+    {load_module,'Elixir.Plug.Parsers.MULTIPART',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Utils','Elixir.Plug.Upload']},
+    {load_module,'Elixir.Plug.Parsers',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Utils',
+                  'Elixir.Plug.Parsers.RequestTooLargeError']}]}],
+ [{"1.20.6",
+   [{load_module,'Elixir.Plug.Application',[]},
+    {load_module,'Elixir.Plug.Builder',[]},
+    {load_module,'Elixir.Plug.Conn.Adapter',[]},
+    {load_module,'Elixir.Plug.Conn.Cookies',[]},
+    {load_module,'Elixir.Plug.Conn.Status',[]},
+    {load_module,'Elixir.Plug.Conn.Utils',[]},
+    {load_module,'Elixir.Plug.HTML',[]},
+    {load_module,'Elixir.Plug.MethodOverride',[]},
+    {load_module,'Elixir.Plug.Parsers.RequestTooLargeError',[]},
+    {load_module,'Elixir.Plug.Router.Utils',[]},
+    {load_module,'Elixir.Plug.Session.COOKIE',[]},
+    {stop,['Elixir.Plug.Upload.Supervisor']},
+    {load_module,'Elixir.Plug.Upload.Supervisor',[]},
+    {start,['Elixir.Plug.Upload.Supervisor']},
+    {update,'Elixir.Plug.Upload',{advanced,[]},[]},
+    {load_module,plug_multipart,[]},
+    {load_module,'Elixir.Plug.Conn.Query',['Elixir.Plug.Conn.Utils']},
+    {load_module,'Elixir.Plug.Adapters.Test.Conn',['Elixir.Plug.Conn.Query']},
+    {load_module,'Elixir.Plug.Conn',
+                 ['Elixir.Plug.Conn.Cookies','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Status','Elixir.Plug.Conn.Utils',
+                  plug_multipart]},
+    {load_module,'Elixir.Plug.CSRFProtection',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.ErrorHandler',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.SSL',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.Session',['Elixir.Plug.Conn']},
+    {load_module,'Elixir.Plug.Parsers.JSON',
+                 ['Elixir.Plug.Conn',
+                  'Elixir.Plug.Parsers.RequestTooLargeError']},
+    {load_module,'Elixir.Plug.Router',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Router.Utils']},
+    {load_module,'Elixir.Plug.Static',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Utils',
+                  'Elixir.Plug.Router.Utils']},
+    {load_module,'Elixir.Plug.Parsers.MULTIPART',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Utils','Elixir.Plug.Upload']},
+    {load_module,'Elixir.Plug.Parsers',
+                 ['Elixir.Plug.Conn','Elixir.Plug.Conn.Query',
+                  'Elixir.Plug.Conn.Utils',
+                  'Elixir.Plug.Parsers.RequestTooLargeError']}]}]}.
