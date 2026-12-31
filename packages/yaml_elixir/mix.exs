@@ -30,7 +30,7 @@ defmodule AppupCatalogDependabot.YamlElixir.MixProject do
   defp deps do
     [
       {:jellyfish, "~> 1.1"},
-      {:yaml_elixir, "== 2.13.1"}
+      {:yaml_elixir, "== 2.14.0"}
     ]
   end
 end
